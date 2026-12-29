@@ -11,7 +11,8 @@ const { MIGRATION_TEST_CONTAINER: container, MIGRATION_TEST_SCHEMAS: schemaDir }
 
 for (const [sourceFile, pin] of [['source','20261226185613_UrgentReports'],
   ['source-current','20261229071353_StaffReviewProvenance'],
-  ['source-creators','20261229100200_CreatorSettlement']])
+  ['source-creators','20261229100200_CreatorSettlement'],
+  ['source-remedies','20261229103000_CreatorRemedies']])
 test('migrate empty and populated queues and reject PostgreSQL drift from ' + pin, {
   skip: !container && !schemaDir
 }, t => {

@@ -160,5 +160,10 @@
       "20261229100100_CreatorListings",
       "20261229100200_CreatorSettlement"
     ]
+  },
+  "source-remedies": {
+    "history": [
+      "20261229103000_CreatorRemedies"
+    ]
   }
 }
