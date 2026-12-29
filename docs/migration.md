@@ -8,7 +8,7 @@ matching backups to isolated databases for rehearsal. The supported releases are
 | --- | --- | --- |
 | Accounts before delegation | `20261226185613_UrgentReports` | `source.sql` |
 | Accounts with staff review history | `20261229071353_StaffReviewProvenance` | `source-current.sql` |
-| Accounts with the creator marketplace | `20261229104500_MarketplaceSupport` | `source-marketplace.sql` |
+| Accounts with the creator marketplace | `20261229114500_MarketplaceTax` | `source-marketplace.sql` |
 | Administration | `20261229094926_CaseCopies` | `target.sql` |
 
 The tool compares every migration ID and the column names, types, nullability and key
