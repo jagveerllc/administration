@@ -80,7 +80,7 @@ config:
   extraAppSettings: {}
 
 secrets:
-  # Required: an existing Secret. Its keys are database-password (unless externalDatabase.existingSecret has it) and, for what
+  # Required: an existing Secret. Its keys are the database's passwords (unless externalDatabase.existingSecret has them) and, for what
   # config names: <provider id>-signing-key, <queue id>-support-key, <queue id>-<processor>-receipt-key, support-reviewer-key,
   # support-dispatch-key, and for the public surface alone support-ownership-key. Each key is 32 to 64 random bytes in Base64.
   existingSecret: ""
@@ -129,6 +129,15 @@ externalDatabase:
   # Most connections each pod opens (Database:MaxPoolSize). Empty uses the application default of 100. Set it low for a small
   # managed database: every pod of both servers has its own pool.
   maxPoolSize: null
+  # A login of its own for each server, so that Support can't read the operators' journal (docs/self-hosting.md, "Database and
+  # credentials"). `username` is then the migration Job's alone, which gives these logins their rights. passwordKey is in the same
+  # Secret as the other password. A server without a username here uses the one above.
+  console:
+    username: ""
+    passwordKey: console-database-password
+  support:
+    username: ""
+    passwordKey: support-database-password
 
 # -----------------------------------------------------------------------------
 # Workloads
@@ -167,8 +176,7 @@ backend:
   # Rollouts: a new pod counts as available only once it has been ready this long, so the load balancer is
   # sending it requests before an old pod stops (a zone the Service had no pods in can take ~30 s to join).
   minReadySeconds: 30
-  # Extra environment variables, e.g. Database__Username and Database__Password of a database role of its own
-  # (deploy/postgresql/access.sql).
+  # Extra environment variables.
   extraEnv: []
   extraEnvFrom: []
   extraVolumes: []

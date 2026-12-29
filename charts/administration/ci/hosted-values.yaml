@@ -8,6 +8,8 @@ database:
 externalDatabase:
   sslMode: VerifyCA
   maxPoolSize: 4
+  console: { username: ops-console }
+  support: { username: ops-support }
 config:
   administration:
     supportUrl: https://support.example.org

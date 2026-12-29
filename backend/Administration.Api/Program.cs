@@ -41,7 +41,8 @@ builder.Services.AddDatabase<OperationsDb>(builder.Configuration);
 builder.Services.AddSingleton<IDbContextFactory<OperationsDb>>(provider => new PooledDbContextFactory<OperationsDb>(
     new DbContextOptionsBuilder<OperationsDb>().UseApplicationServiceProvider(provider)
         .UseNpgsql(provider.GetRequiredService<IOptions<DatabaseOptions>>().Value.ConnectionString).Options));
-if (await builder.MigrateOnlyAsync()) return;
+var logins = builder.Configuration.GetSection(DatabaseAccess.SectionName).Get<DatabaseAccess>(o => o.ErrorOnUnknownConfiguration = true) ?? new();
+if (await builder.MigrateOnlyAsync((services, ct) => logins.ApplyAsync(services.GetRequiredService<OperationsDb>(), ct))) return;
 
 var settings = builder.Configuration.GetRequiredSection("Administration").Get<Registration>(o => o.ErrorOnUnknownConfiguration = true)
     ?? throw new InvalidOperationException("Administration configuration is required.");

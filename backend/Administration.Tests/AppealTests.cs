@@ -134,7 +134,7 @@ public sealed class AppealTests
         var queue = "author-" + Guid.NewGuid().ToString("N");
         var author = queue + "author";
         await using var app = new ConsoleFactory { UseCases = true, Queue = queue };
-        await using var site = new ConsoleFactory { UseCases = true, Queue = queue, Public = true };
+        await using var site = new ConsoleFactory { UseCases = true, Queue = queue, Public = true, Beside = app };
         using var machine = app.Connect(null);
         using var reviewer = app.Connect("reviewer");
         using var member = site.Connect(author, "support-api", "support");

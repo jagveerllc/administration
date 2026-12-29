@@ -1,7 +1,8 @@
 {{- /* The public surface: where people ask for help, follow their cases and appeal. It has none of the console's keys. */}}
 {{- if .Values.support.enabled }}
 {{- $ports := include "administration.internalPort" . | fromYamlArray }}
-{{- include "administration.backend" (dict "root" . "component" "support" "role" "support" "values" .Values.support "ports" $ports) }}
+{{- $own := set (omit . "Values") "Values" (include "administration.own.values" (dict "root" . "server" "support") | fromYaml) }}
+{{- include "administration.backend" (dict "root" $own "component" "support" "role" "support" "values" .Values.support "ports" $ports) }}
 ---
 {{ include "administration.service" (dict "root" . "component" "support" "values" .Values.support.service) }}
 {{- end }}

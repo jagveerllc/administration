@@ -82,6 +82,7 @@ that the settings call for:
 
 | Key | Needed for |
 | --- | --- |
+| `console-database-password`, `support-database-password` | A database login of its own for each site ([below](#database-and-credentials)) |
 | `<provider id>-signing-key` | Each entry of `config.administration.providers` |
 | `<queue id>-support-key` | Each queue that a product sends to |
 | `<queue id>-<processor>-receipt-key` | Each entry of a queue's `receipts` |
@@ -95,17 +96,23 @@ stops with a message that names it. Restart both deployments after changing the 
 A migration Job runs before each install and upgrade. Set `database.migrate` to `skip` to run
 `dotnet Administration.Api.dll migrate` yourself.
 
-To keep the public site away from the operators' journal, give each site a database login of its own. As the schema owner, run the
-[runtime grants](../deploy/postgresql/access.sql) after the first migration and after each upgrade that adds a table:
+To keep the public site away from the operators' journal and from what was reported, give each site a database login of its own. As the
+database's administrator, create the two logins without any other right:
 
-```sh
-psql -X -v operator_role=ops_console -v support_role=ops_public -f deploy/postgresql/access.sql
+```sql
+CREATE ROLE ops_console LOGIN PASSWORD '...';
+CREATE ROLE ops_support LOGIN PASSWORD '...';
 ```
 
-Then set `Database__Username` and `Database__Password` through `backend.extraEnv` and `support.extraEnv`, with the password from a
-Secret. The Job keeps the schema owner's login. The logins need CONNECT on this database and nothing else: no elevated rights, group
-memberships, ownership or CREATE. The script refuses others, and it resets both logins' table grants. The public site necessarily
-reads shared case records. The API decides what an applicant sees.
+Then name them in `externalDatabase.console.username` and `externalDatabase.support.username`, and add their passwords to the Secret as
+`console-database-password` and `support-database-password`. `externalDatabase.username` owns the tables and is then only the migration
+Job's. After each migration the Job gives both logins the
+[rights that their site needs](../backend/Administration.Infrastructure/DatabaseAccess.sql) and takes back any other right on the
+tables. It refuses a login with elevated rights, memberships, tables of its own or CREATE. The public site necessarily reads shared case
+records. The API decides what an applicant sees.
+
+Without the chart, set `DatabaseAccess__Console` and `DatabaseAccess__Support` to the two names for the `migrate` command, and each
+server's `Database__Username` and `Database__Password` to its own.
 
 ### Network boundary
 

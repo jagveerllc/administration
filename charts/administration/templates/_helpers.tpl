@@ -9,9 +9,31 @@
 
 {{/* Both surfaces read the same file. The public one takes the queues' names from it, and drops reviewers and addresses. */}}
 {{- define "administration.own.settings" -}}
+{{- $db := .Values.externalDatabase }}
 Administration: {{- toYaml .Values.config.administration | nindent 2 }}
 Support: {{- toYaml .Values.config.support | nindent 2 }}
 ForwardedHeaders: {{- toYaml .Values.config.forwardedHeaders | nindent 2 }}
+{{- /* The migration Job reads the file too, and gives these logins their rights. */}}
+{{- if or $db.console.username $db.support.username }}
+DatabaseAccess:
+  Console: {{ $db.console.username | quote }}
+  Support: {{ $db.support.username | quote }}
+{{- end }}
+{{- end }}
+
+{{/*
+The chart's values for one server, with the server's own database login in place of the migration's.
+Usage: include "administration.own.values" (dict "root" $ "server" "console" or "support") | fromYaml
+*/}}
+{{- define "administration.own.values" -}}
+{{- $values := deepCopy .root.Values }}
+{{- $db := $values.externalDatabase }}
+{{- with index $db .server }}
+{{- if .username }}
+{{- $_ := mergeOverwrite $db . (dict "existingSecret" ($db.existingSecret | default $values.secrets.existingSecret)) }}
+{{- end }}
+{{- end }}
+{{- toYaml $values }}
 {{- end }}
 
 {{/* Which of the two servers this is, and its own secrets. */}}

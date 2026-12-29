@@ -18,7 +18,11 @@
 {{- if and $v.support.enabled $v.config.support.public }}
 {{- fail "config.support describes the console: leave out public. support.enabled starts the public surface beside it" }}
 {{- end }}
-{{- range $section := list "Administration" "Support" "ForwardedHeaders" "Database" }}
+{{- $logins := without (list $v.externalDatabase.username $v.externalDatabase.console.username $v.externalDatabase.support.username) "" }}
+{{- if ne (len $logins) (len (uniq $logins)) }}
+{{- fail "externalDatabase: the console, Support and the migration Job need different usernames" }}
+{{- end }}
+{{- range $section := list "Administration" "Support" "ForwardedHeaders" "Database" "DatabaseAccess" }}
 {{- if hasKey $v.config.extraAppSettings $section }}
 {{- fail (printf "config.extraAppSettings.%s: set it in its own value instead" $section) }}
 {{- end }}

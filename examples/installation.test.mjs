@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { generateKeyPairSync, randomBytes, randomUUID, sign } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtemp, symlink, rm, readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
@@ -37,7 +37,7 @@ async function installation(t) {
 
   function sql(input, expectedError = null, catalog = db) {
     const r = spawnSync('docker', ['exec', '-i', container, 'psql', '-XqAtw', '-U', 'postgres',
-      '-d', catalog, '-v', 'ON_ERROR_STOP=1', '-v', 'operator_role=' + operator, '-v', 'support_role=' + support],
+      '-d', catalog, '-v', 'ON_ERROR_STOP=1'],
     { input, encoding: 'utf8', timeout: 10000 });
     if (expectedError) {
       assert.equal(r.status, 3, 'Expected the privilege check to fail');
@@ -50,35 +50,37 @@ async function installation(t) {
   sql('CREATE DATABASE ' + db, null, 'postgres');
   t.after(() => sql(`DROP DATABASE ${db} WITH (FORCE);
     DROP ROLE IF EXISTS ${operator}; DROP ROLE IF EXISTS ${support};`, null, 'postgres'));
-  const migrated = spawnSync('dotnet', ['Administration.Api.dll', 'migrate'], {
-    cwd: apiDirectory, timeout: 30000,
-    env: { PATH: process.env.PATH, HOME: process.env.HOME, DOTNET_ROOT: process.env.DOTNET_ROOT,
-      Administration__Authority: 'https://issuer.example.test', Administration__SourceUrl: 'https://source.example.test/',
-      ConnectionStrings__Database: connect('postgres', password) }
-  });
-  assert.equal(migrated.status, 0, 'Isolated schema migration failed');
-  sql(`CREATE ROLE ${operator} LOGIN PASSWORD '${operatorPassword}';
-    CREATE ROLE ${support} LOGIN PASSWORD '${supportPassword}';
-    REVOKE CONNECT ON DATABASE ${db} FROM PUBLIC;`);
-  const grants = await readFile(new URL('../deploy/postgresql/access.sql', import.meta.url), 'utf8');
-  sql(grants, /with CONNECT/);
-  sql(`GRANT CONNECT ON DATABASE ${db} TO ${operator};`);
-  sql(grants, /with CONNECT/);
-  sql(`GRANT CONNECT ON DATABASE ${db} TO ${support};`);
-  for (const grant of ['DELETE ON "Commands"', 'TRUNCATE ON "Cases"', 'TRIGGER ON "Entries"',
-    'UPDATE ("Held") ON "Cases"', 'SELECT ("Message") ON "Entries"']) {
-    sql('GRANT ' + grant + ' TO PUBLIC;');
-    sql(grants, /Remove PUBLIC grants/);
-    sql('REVOKE ' + grant + ' FROM PUBLIC;');
+  // What a release does before its servers start: the tables, then each server's login.
+  function migrate(expectedError = null) {
+    const r = spawnSync('dotnet', ['Administration.Api.dll', 'migrate'], {
+      cwd: apiDirectory, timeout: 30000, encoding: 'utf8',
+      env: { PATH: process.env.PATH, HOME: process.env.HOME, DOTNET_ROOT: process.env.DOTNET_ROOT,
+        Administration__Authority: 'https://issuer.example.test', Administration__SourceUrl: 'https://source.example.test/',
+        DatabaseAccess__Console: operator, DatabaseAccess__Support: support, ConnectionStrings__Database: connect('postgres', password) }
+    });
+    if (expectedError) {
+      assert.notEqual(r.status, 0, 'Expected the migration to refuse the logins');
+      assert.match(r.stdout + r.stderr, expectedError);
+    } else {
+      assert.equal(r.status, 0, 'Isolated schema migration failed');
+    }
   }
+  sql(`CREATE ROLE ${operator} LOGIN PASSWORD '${operatorPassword}';
+    REVOKE CONNECT ON DATABASE ${db} FROM PUBLIC;`);
+  migrate(/must exist/);
+  sql(`CREATE ROLE ${support} LOGIN PASSWORD '${supportPassword}';`);
+  sql('GRANT UPDATE ("Held") ON "Cases" TO PUBLIC;');
+  migrate(/Remove PUBLIC grants/);
+  sql('REVOKE UPDATE ("Held") ON "Cases" FROM PUBLIC;');
   sql('ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO PUBLIC;');
-  sql(grants, /Remove PUBLIC grants/);
+  migrate(/Remove PUBLIC grants/);
   sql('ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE SELECT ON TABLES FROM PUBLIC;');
   sql(`GRANT ${operator} TO ${support};`);
-  sql(grants, /inherited roles/);
+  migrate(/memberships/);
   sql(`REVOKE ${operator} FROM ${support};`);
-  sql(grants);
-  sql(grants);
+  sql(`GRANT DELETE ON "Entries" TO ${support};`);
+  migrate();
+  migrate();
   for (const denied of ['SELECT * FROM "Commands"', 'TRUNCATE "Decisions"', 'UPDATE "Cases" SET "Restriction"=true',
     'UPDATE "Cases" SET "Held"=true', 'DELETE FROM "Entries"', 'SELECT * FROM "Copies"', 'SELECT * FROM "__EFMigrationsHistory"']) {
     sql(`SET ROLE ${support}; ${denied};`, /permission denied/);

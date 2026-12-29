@@ -25,7 +25,7 @@ backend/                  .NET 10 (Administration.slnx)
   Administration.Infrastructure/ OperationsDb and migrations, CaseDesk, CaseMaintenance, clients of providers and products
   Administration.Tests/          xUnit; ADMINISTRATION_TEST_POSTGRES adds the PostgreSQL tests
 spa/administration/       Angular 22: src/ is the console, support/ the public site, shared/ what both have
-charts/administration/    Helm chart; ci/ has value sets and template-assertions.sh. deploy/postgresql/access.sql: separate logins
+charts/administration/    Helm chart; ci/ has value sets and template-assertions.sh
 identity/                 The operators' and members' Keycloak clients, with their checks
 examples/                 A small provider (bulletin.mjs), settings and the test of a whole installation
 tools/                    Operators' own tools, without dependencies: relay, evidence, inspection, privacy, legacy-items, recovery
@@ -67,8 +67,9 @@ reported (`Copies`) goes to reviewers only. Retention removes them.
 
 **Changes are safe to repeat.** A request ID identifies one change, and every worker may run twice at once.
 
-**Migrations** only add. A new table or column also changes `deploy/postgresql/access.sql`, the target in
-`tools/legacy-items/schemas.json` with its line in docs/migration.md, and the digest and tables in `tools/recovery/verify.mjs`.
+**Migrations** only add. A new table or column also changes `Administration.Infrastructure/DatabaseAccess.sql` (what each server's
+login may do), the target in `tools/legacy-items/schemas.json` with its line in docs/migration.md, and the digest and tables in
+`tools/recovery/verify.mjs`.
 
 **No hosted values**: company names, domains, project IDs or secrets, except in TRADEMARKS.md, NOTICE and the source link of the image.
 

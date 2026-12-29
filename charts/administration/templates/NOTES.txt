@@ -22,6 +22,11 @@ from the namespaces in networkPolicy.apiIngressFrom.
 Secrets: read from the existing Secret "{{ .Values.secrets.existingSecret }}", which the chart can't check. With these settings it needs:
 {{- if not .Values.externalDatabase.existingSecret }}
   - database-password
+{{- range list .Values.externalDatabase.console .Values.externalDatabase.support }}
+{{- if .username }}
+  - {{ .passwordKey }}
+{{- end }}
+{{- end }}
 {{- end }}
 {{- range $role := .Values.support.enabled | ternary (list "api" "support") (list "api") }}
 {{- range include "administration.secrets" (dict "root" $ "role" $role) | fromYamlArray }}

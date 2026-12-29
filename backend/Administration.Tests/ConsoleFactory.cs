@@ -16,20 +16,35 @@ using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.IdentityModel.Protocols;
+using Npgsql;
 
 namespace Administration.Tests;
 
 public sealed class ConsoleFactory : WebApplicationFactory<Program>
 {
-    // Parallel fixtures share one disposable server database. Match the deployment's
-    // single migrator while preserving concurrent API requests and worker tests.
-    private static readonly Lock MigrationLock = new();
+    // Parallel fixtures share one disposable server database, which is migrated once. Each surface then has a login of its own,
+    // as in a deployment, so that every test also checks the rights in DatabaseAccess.sql.
+    private static readonly string? Postgres = Environment.GetEnvironmentVariable("ADMINISTRATION_TEST_POSTGRES");
+    private static readonly Lazy<(string Console, string Support)> Logins = new(() =>
+    {
+        using var db = AsOwner();
+        db.Database.Migrate();
+        foreach (var create in new[] { "CREATE ROLE test_console LOGIN PASSWORD 'test'", "CREATE ROLE test_support LOGIN PASSWORD 'test'" })
+        {
+            try { db.Database.ExecuteSqlRaw(create); }
+            catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.DuplicateObject) { }
+        }
+        new DatabaseAccess { Console = "test_console", Support = "test_support" }.ApplyAsync(db, default).GetAwaiter().GetResult();
+        return (As("test_console"), As("test_support"));
+        static string As(string login) => new NpgsqlConnectionStringBuilder(Postgres) { Username = login, Password = "test" }.ConnectionString;
+    });
     public const string Issuer = "https://identity.example.test/realms/bulletin";
     private readonly RSA _rsa = RSA.Create(2048);
     private readonly SqliteConnection _connection = new("Data Source=:memory:");
-    private readonly string? _postgres = Environment.GetEnvironmentVariable("ADMINISTRATION_TEST_POSTGRES");
     internal readonly BulletinProvider Provider = new();
 
+    // The other surface of the same installation. Without PostgreSQL the two share its database this way.
+    public ConsoleFactory? Beside { get; init; }
     public HttpMessageHandler? Membership { get; init; }
     public bool PollReceipts { get; init; }
     public HttpMessageHandler? Receipts { get; init; }
@@ -52,7 +67,7 @@ public sealed class ConsoleFactory : WebApplicationFactory<Program>
     {
         builder.UseEnvironment("Testing");
         if (Staged != null) builder.UseSetting("ADMINISTRATION_STAGED", Staged);
-        builder.UseSetting("ConnectionStrings:Database", _postgres ?? "Host=unused;Database=unused");
+        builder.UseSetting("ConnectionStrings:Database", Postgres == null ? "Host=unused;Database=unused" : Public ? Logins.Value.Support : Logins.Value.Console);
         builder.UseSetting("Administration:SourceUrl", "https://source.example.test/v1");
         builder.UseSetting("Administration:Authority", Issuer);
         if (UseCases)
@@ -145,13 +160,14 @@ public sealed class ConsoleFactory : WebApplicationFactory<Program>
             if (Membership != null)
                 services.AddHttpClient("support-ownership").ConfigurePrimaryHttpMessageHandler(() => Membership);
             services.AddHttpClient(ProviderClient.ClientName).ConfigurePrimaryHttpMessageHandler(() => Provider);
-            if (_postgres != null) return;
-            _connection.Open();
+            if (Postgres != null) return;
+            var connection = Beside?._connection ?? _connection;
+            if (Beside == null) connection.Open();
             services.RemoveAll<IDbContextFactory<OperationsDb>>();
             services.RemoveAll<OperationsDb>();
             services.RemoveAll<DbContextOptions<OperationsDb>>();
             services.RemoveAll<IDbContextOptionsConfiguration<OperationsDb>>();
-            services.AddDbContextFactory<OperationsDb>(o => o.UseSqlite(_connection)
+            services.AddDbContextFactory<OperationsDb>(o => o.UseSqlite(connection)
                 .ReplaceService<IModelCustomizer, SqliteTestModel>());
         });
     }
@@ -168,16 +184,19 @@ public sealed class ConsoleFactory : WebApplicationFactory<Program>
         }
     }
 
-    public OperationsDb Database() => Services.GetRequiredService<IDbContextFactory<OperationsDb>>().CreateDbContext();
+    // With the owner's rights: a test looks at what neither surface may read.
+    public OperationsDb Database() => Postgres != null ? AsOwner() : Services.GetRequiredService<IDbContextFactory<OperationsDb>>().CreateDbContext();
+
+    private static OperationsDb AsOwner() => new(new DbContextOptionsBuilder<OperationsDb>().UseNpgsql(Postgres).Options);
 
     public HttpClient Connect(string? subject = "editor", string audience = "administration-api", string azp = "administrator",
         string acr = "2", int? age = 1, string type = "Bearer", string issuer = Issuer)
     {
         var client = CreateClient();
-        using (var db = Database())
+        if (Postgres == null)
         {
-            if (_postgres == null) db.Database.EnsureCreated();
-            else lock (MigrationLock) db.Database.Migrate();
+            using var db = Database();
+            db.Database.EnsureCreated();
         }
         if (subject == null) return client;
         var now = DateTimeOffset.UtcNow;

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.1 (2026-12-29)
+
+- **The console and Support can each have a database login of their own** ([guide](docs/self-hosting.md#database-and-credentials)):
+  `externalDatabase.console` and `externalDatabase.support` in the chart. The migration gives them their rights after every release, so the
+  script `deploy/postgresql/access.sql` is gone.
+
 ## 0.1.0 (2026-12-29)
 
 The first release.

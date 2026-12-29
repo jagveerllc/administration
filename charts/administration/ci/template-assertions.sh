@@ -29,7 +29,8 @@ for part in backend support; do
   pod=$(doc Deployment "t-administration-$part" <<<"$hosted")
   expect_has "$part mounts it and restarts with it" "$pod" "mountPath: /app/config" "checksum/config:"
   expect_has "$part never migrates the database" "$pod" "name: Database__Migrate" 'value: "skip"'
-  expect_has "$part reads the password from the Secret" "$pod" "name: Database__Password" "name: administration-secrets" "key: database-password"
+  expect_has "$part reads the password from the Secret" "$(doc Deployment "t-administration-$part" <<<"$ingress")" "name: Database__Password" \
+    "name: administration-secrets" "key: database-password" 'value: "administration"'
 done
 expect_has "extra settings join them" "$(rendered --set config.extraAppSettings.Logging.LogLevel.Default=Debug | doc ConfigMap t-administration)" '"Default": "Debug"'
 expect_has "extra environment reaches the console" "$console" "name: Logging__LogLevel__Default"
@@ -51,7 +52,7 @@ Support__DispatchKey support-dispatch-key false" "$(keys <<<"$console")"
 expect_same "...and Support's one" "Support__Ownership__OwnerKey support-ownership-key false" "$(keys <<<"$support")"
 expect_has "the console is the operators' surface" "$(variable backend ADMINISTRATION_SURFACE "${hosted_values[@]}")" "value: operator"
 expect_has "...and Support the public one" "$(variable support ADMINISTRATION_SURFACE "${hosted_values[@]}")" "value: support"
-expect_has "NOTES names them all" "$(notes "${hosted_values[@]}")" 'existing Secret "administration-secrets"' "- database-password" "- north-signing-key" \
+expect_has "NOTES names them all" "$(notes "${hosted_values[@]}")" 'existing Secret "administration-secrets"' "- database-password" "- console-database-password" "- support-database-password" "- north-signing-key" \
   "- south-support-key (if that queue's product sends bug reports)" "- support-ownership-key" "http://t-administration-api.ns.svc.cluster.local:8080"
 expect_same "Support is off by default" "" "$(doc Deployment t-administration-support <<<"$default")$(doc Service t-administration-support <<<"$default")"
 expect_refused "...and needs its section" "support.enabled needs config.support.enabled" --set support.enabled=true
@@ -65,8 +66,15 @@ expect_lacks "...with the database's settings alone" "$job" SigningKey ServiceKe
 expect_same "database.migrate=skip leaves that to you" "" "$(rendered --set database.migrate=skip | doc Job t-administration-migrate)"
 expect_refused "the Job's ServiceAccount is its own" "must differ from serviceAccount.name" "${hosted_values[@]}" \
   --set database.migrationJob.serviceAccount.name=administration-staging
-expect_has "Support can have a role of its own" "$(deployment support "${hosted_values[@]}" \
-  --set 'support.extraEnv[0].name=Database__Username,support.extraEnv[0].value=public')" "value: public"
+expect_has "the console can have a login of its own" "$console" 'value: "ops-console"' "key: console-database-password" "name: administration-secrets"
+expect_has "...and Support another" "$support" 'value: "ops-support"' "key: support-database-password"
+expect_lacks "...without the Job's password" "$console$support" "key: database-password"
+expect_has "the Job keeps the owner's, and gives the two their rights" "$job$(doc ConfigMap t-administration-migrate <<<"$hosted")" \
+  'value: "administration"' "key: database-password" '"Console": "ops-console"' '"Support": "ops-support"'
+expect_lacks "...if there are any" "$(doc ConfigMap t-administration-migrate <<<"$default")" DatabaseAccess
+expect_has "their passwords can be in the database's Secret" "$(deployment support "${hosted_values[@]}" --set externalDatabase.existingSecret=db)" \
+  "name: db" "key: support-database-password"
+expect_refused "no two share a login" "need different usernames" "${hosted_values[@]}" --set externalDatabase.support.username=administration
 
 echo "# Pods"
 

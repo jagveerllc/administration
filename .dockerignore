@@ -4,6 +4,7 @@
 !TRADEMARKS.md
 !backend/Directory.Build.props
 !backend/Administration.*/**/*.cs
+!backend/Administration.*/*.sql
 !backend/Administration.*/*.csproj
 !backend/Administration.*/packages.lock.json
 !backend/Administration.Api/appsettings.json
