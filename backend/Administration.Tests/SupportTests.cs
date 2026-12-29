@@ -183,4 +183,34 @@ public sealed class SupportTests
         Assert.False(metrics.GetProperty("dispatchConfigured").GetBoolean());
         Assert.Equal(8, Assert.Single(metrics.GetProperty("feeds").EnumerateArray()).GetProperty("acknowledged").GetInt64());
     }
+
+    [Fact]
+    public async Task Replaying_an_old_restore_must_not_reopen_content_between_batches()
+    {
+        var queue = "replay-" + Guid.NewGuid().ToString("N");
+        await using var app = new ConsoleFactory { UseCases = true, Queue = queue };
+        var product = app.Connect(null);
+        product.DefaultRequestHeaders.Add("X-Instance-Key", app.MachineKey);
+        var head = new DecisionHead { Instance = queue, Position = 102 };
+        var target = Guid.NewGuid().ToString("D");
+        await using var db = app.Database();
+        db.Heads.Add(head);
+        for (var position = 1; position <= head.Position; position++)
+            db.Decisions.Add(new ItemDecision
+            {
+                Instance = queue, Position = position, CaseId = Guid.NewGuid(), Kind = "notice", Version = "v1",
+                ItemId = position is 1 or 101 or 102 ? target : Guid.NewGuid().ToString("D"),
+                Hidden = position == 101, Temporary = false, At = DateTime.UtcNow
+            });
+        await db.SaveChangesAsync();
+        var path = $"/internal/support/v1/{queue}/decisions?after=";
+        var first = (await product.GetFromJsonAsync<JsonElement>(path + "0")).GetProperty("events");
+        Assert.Equal(100, first.GetArrayLength());
+        Assert.True(first[0].GetProperty("hidden").GetBoolean());
+        Assert.False(first[1].GetProperty("hidden").GetBoolean());
+        var last = (await product.GetFromJsonAsync<JsonElement>(path + "100&epoch=" + head.Epoch)).GetProperty("events");
+        Assert.True(last[0].GetProperty("hidden").GetBoolean());
+        Assert.False(last[1].GetProperty("hidden").GetBoolean());
+        Assert.False((await db.Decisions.SingleAsync(d => d.Instance == queue && d.Position == 1)).Hidden);
+    }
 }

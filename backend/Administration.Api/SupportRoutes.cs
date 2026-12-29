@@ -83,7 +83,15 @@ internal static class SupportRoutes
                 throw new Rejection(409, "reset-feed", "Rebuild visibility from the beginning of this feed.");
             var events = await db.Decisions.AsNoTracking().Where(d => d.Instance == instance &&
                     d.Position > after && d.Position <= head.Position).OrderBy(d => d.Position).Take(100)
-                .Select(d => new { d.Position, d.ItemId, d.Kind, d.Version, d.Hidden, d.At }).ToArrayAsync(ct);
+                // This feed enforces visibility. Replaying an old restore must never reopen
+                // an item for which a later restriction exists, even on the next page.
+                .Select(d => new
+                {
+                    d.Position, d.ItemId, d.Kind, d.Version,
+                    Hidden = d.Hidden || db.Decisions.Any(next => next.Instance == d.Instance &&
+                        next.Kind == d.Kind && next.ItemId == d.ItemId && next.Position > d.Position && next.Hidden),
+                    d.At
+                }).ToArrayAsync(ct);
             return new { head.Epoch, head.Position, Events = events };
         });
         services.MapPost("/acknowledge", async (string instance, HttpContext http, Acknowledgement body,

@@ -141,3 +141,9 @@ Public registration can include a server-only `Support.HistoryOnly` array of oth
 instance IDs. This requires member sign-in. The intake directory omits them, and opening a new
 case for an unlisted ID is rejected. An authenticated participant can still respond to their existing
 case. This setting does not grant access to the operator desk or authorize a Team member by itself.
+
+During replay the feed suppresses an obsolete restore when the same item has a later restriction.
+The journal retains the original decisions. A final authorized restore still takes effect at its
+own position. Isolate all consumers, shared databases and serving paths from public traffic during
+a rebuild. Reconcile the entire feed, compare effective decisions to independently observed exposure
+and check removals before reopening traffic. Never use an intermediate page as a complete snapshot.
