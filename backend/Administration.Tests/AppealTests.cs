@@ -128,6 +128,45 @@ public sealed class AppealTests
         Assert.Equal([true, true, true, false], events);
     }
 
+    [Fact]
+    public async Task An_author_hears_that_reports_hid_an_item_and_that_it_is_visible_again()
+    {
+        var queue = "author-" + Guid.NewGuid().ToString("N");
+        var author = queue + "author";
+        await using var app = new ConsoleFactory { UseCases = true, Queue = queue };
+        await using var site = new ConsoleFactory { UseCases = true, Queue = queue, Public = true };
+        using var machine = app.Connect(null);
+        using var reviewer = app.Connect("reviewer");
+        using var member = site.Connect(author, "support-api", "support");
+        machine.DefaultRequestHeaders.Add("X-Instance-Key", app.MachineKey);
+        var cases = new List<Guid>();
+        foreach (var reporter in new[] { "one", "two", "three" })
+        {
+            Assert.Empty((await member.GetFromJsonAsync<CasePage>("/api/support/cases"))!.Items);
+            var result = await machine.PostAsJsonAsync($"/internal/support/v1/{queue}/reports",
+                new ProductNotice(Guid.NewGuid(), queue + reporter, "spam", "My private reason", "notice", "42", "v1", author, true, null));
+            cases.Add((await result.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid());
+        }
+        var hidden = Assert.Single((await member.GetFromJsonAsync<CasePage>("/api/support/cases"))!.Items);
+        Assert.Contains("hidden until a moderator", Assert.Single(hidden.Messages).Message);
+        Assert.Empty(hidden.Actions);
+
+        (await reviewer.PostAsJsonAsync($"/api/cases/{cases[0]}/actions",
+            new CaseAction(Guid.NewGuid(), 1, "restore", "Thank you, but this is fine"))).EnsureSuccessStatusCode();
+        var shown = Assert.Single((await member.GetFromJsonAsync<CasePage>("/api/support/cases"))!.Items);
+        Assert.Equal(["It is visible again."], shown.Messages.Skip(1).Select(m => m.Message[^20..]));
+        Assert.Equal("closed", shown.Status);
+
+        // Each notice finds the one entry it is about, and with it whom to tell.
+        await using var db = app.Database();
+        var told = await db.Notices.Where(n => n.Instance == queue && n.Topic == "response")
+            .Select(n => new { n.CaseId, Audiences = db.Entries.Where(e => e.CaseId == n.CaseId && e.Revision == n.Revision).Select(e => e.Audience).ToList() })
+            .ToListAsync();
+        Assert.All(told, n => Assert.Single(n.Audiences));
+        Assert.Equal(2, told.Count(n => n.CaseId == cases[2] && n.Audiences[0] == "owner"));
+        Assert.Equal(3, told.Count(n => n.Audiences[0] == "applicant"));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

@@ -93,8 +93,8 @@ The client polls `decisions` in order, commits visibility and position, then cal
 Track both positions per instance. Stop rollout if a page is missing, an epoch changes or enforcement
 cannot be proven on every serving path. Freeze writes, reconcile effective restrictions and restore
 the matching database before resuming. Never clear a cursor on a serving deployment to skip a gap.
-Temporary item hides after three distinct ordinary reports require human review. Profiles and agents
-are exempt. Independent legal restrictions survive another case's successful appeal.
+Three distinct ordinary reports hide an item for a while and require human review. Whoever published it finds
+the case in Support, gets a notice, and another one when it is visible again. Profiles and agents are exempt. Independent legal restrictions survive another case's successful appeal.
 
 ### What was reported
 
