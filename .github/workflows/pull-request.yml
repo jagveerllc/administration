@@ -30,7 +30,7 @@ jobs:
           package-manager-cache: false
       - name: Check example provider and identity template
         run: |
-          node --test examples/bulletin.test.mjs
+          node --test examples/bulletin.test.mjs tools/legacy-items/mapping.test.mjs tools/evidence/evidence.test.mjs
           python3 -B -m unittest discover -s identity
       - name: Test API on PostgreSQL
         env:
