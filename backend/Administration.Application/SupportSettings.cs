@@ -64,6 +64,8 @@ public sealed class SupportSettings
         {
             Require(Protocol.Id(q.Id) && ids.Add(q.Id) && Protocol.Text(q.Name, 100));
             Require(!Public || q.Reviewers.Length == 0 && q.Custodians.Length == 0 && q.Specialists.Length == 0 && q.ServiceKey == null);
+            Require(q.Processors.Length <= 12 && q.Processors.All(Protocol.Id) &&
+                q.Processors.Distinct().Count() == q.Processors.Length && (!Public || q.Processors.Length == 0));
             Require(Public || q.Reviewers.Length > 0 && q.Reviewers.All(v => Protocol.Text(v, 255)) &&
                 q.Custodians.Concat(q.Specialists).All(q.Reviewers.Contains));
             if (q.ServiceKey != null)
@@ -85,6 +87,7 @@ public sealed class CaseQueue
     public string Id { get; init; } = "";
     public string Name { get; init; } = "";
     public string[] Reviewers { get; init; } = [];
+    public string[] Processors { get; init; } = [];
     public string[] Custodians { get; init; } = [];
     public string[] Specialists { get; init; } = [];
     public string? ServiceKey { get; init; }

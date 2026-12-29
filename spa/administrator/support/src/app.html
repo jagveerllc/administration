@@ -25,6 +25,17 @@
           </button>
         }
         @if (api.member()) {
+          @if (view() !== 'find') {
+            <button
+              type="button"
+              class="btn btn-ghost btn-sm"
+              (click)="home('find')"
+              [disabled]="busy()"
+              i18n
+            >
+              Open by case ID
+            </button>
+          }
           <button
             class="btn btn-secondary btn-sm"
             type="button"
@@ -380,7 +391,7 @@
       @case ('find') {
         <h1 class="page-title" i18n>Track a request</h1>
         <p class="page-subtitle" i18n>
-          Enter the case ID and private key shown when you submitted your guest request.
+          Enter your case ID. For guest requests, include the private key from your receipt.
         </p>
         <form
           class="card mt-6 space-y-5 p-6"
@@ -408,7 +419,7 @@
               id="key"
               name="key"
               type="password"
-              required
+              [required]="!api.member()"
               maxlength="64"
               autocomplete="off"
               spellcheck="false"
@@ -417,7 +428,7 @@
           </div>
           <button
             class="btn btn-primary"
-            [disabled]="busy() || !id().trim() || !key().trim()"
+            [disabled]="busy() || !id().trim() || (!api.member() && !key().trim())"
             type="submit"
             i18n
           >
@@ -494,6 +505,15 @@
           </p>
           <h1 class="page-title mb-1 mt-2">{{ kindName(item.kind) }}</h1>
           <p class="mb-5 wrap-anywhere font-mono text-xs text-fg-3">{{ item.id }}</p>
+          <button
+            class="btn btn-secondary btn-sm mb-5"
+            type="button"
+            (click)="download()"
+            [disabled]="busy()"
+            i18n
+          >
+            Download my correspondence
+          </button>
           <app-thread
             [record]="item"
             [actions]="actions"

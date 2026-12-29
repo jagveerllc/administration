@@ -26,6 +26,7 @@ public sealed class ConsoleFactory : WebApplicationFactory<Program>
     internal readonly BulletinProvider Provider = new();
 
     public HttpMessageHandler? Membership { get; init; }
+    public bool RequireProcessors { get; init; }
     public bool UseCases { get; init; }
     public bool Public { get; init; }
     public string Queue { get; init; } = "north";
@@ -53,6 +54,11 @@ public sealed class ConsoleFactory : WebApplicationFactory<Program>
                     builder.UseSetting("Support:Review:InstanceId", "directory");
                     builder.UseSetting("Support:Review:Origin", "https://membership.example.org");
                     builder.UseSetting("Support:Review:ReviewerKey", Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)));
+                }
+                if (RequireProcessors)
+                {
+                    builder.UseSetting(prefix + "Processors:0", "backups");
+                    builder.UseSetting(prefix + "Processors:1", "mail");
                 }
                 builder.UseSetting(prefix + "Reviewers:0", "reviewer");
                 builder.UseSetting(prefix + "Reviewers:1", "deputy");

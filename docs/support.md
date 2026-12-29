@@ -105,3 +105,23 @@ closure. Held cases and undelivered notices prevent redaction. The worker clears
 contact, guest access, references and message text. It retains decision identifiers, fingerprints,
 timestamps and staff accountability. Inventory exports, backups, relay copies and legal holds separately.
 Rehearse deletion and hold restoration before enabling any retention policy.
+
+## Privacy requests
+
+Before verification, the applicant can correct the contact email on a privacy case or withdraw
+a standalone request. A parallel safety or legal concern keeps its own clock. Withdrawal cannot
+erase a hold. Signed-in Team owners can select **Open by case ID** to access an eligible decision.
+**Download my correspondence** repeats the authorization check and produces the currently visible
+thread only. Use the Accounts and product export procedures for the rest of a subject’s data.
+
+Set `Processors` on each private queue to an array of up to 12 stable processor IDs, for example
+`["mail", "backups"]`. Verification records that list on the case. Changing configuration later
+does not remove existing obligations. Validate the applicant, authority of any agent and scope of
+the request outside Support. For each processor, complete the authorized operation in its source
+system and record a receipt or reasoned exclusion. A failed check escalates the case and leaves
+the step open. The desk blocks resolution and dismissal while a step remains. Confirmations
+are operator attestations. They cannot themselves issue vendor instructions, remove an account,
+change a backup or override a hold.
+
+See [offline preservation](evidence.md) and [migration limits](migration.md) before switching
+a service or moving case material. Keep custody and approval records separate from public replies.

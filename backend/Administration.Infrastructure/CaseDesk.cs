@@ -230,12 +230,25 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
         var audience = request.Action switch
         {
             "note" or "hold" or "release" or "assign" or "escalate" or "verify" => "internal",
+            _ when request.Action.StartsWith("confirm/", StringComparison.Ordinal) ||
+                request.Action.StartsWith("failed/", StringComparison.Ordinal) => "internal",
             _ when owner || (decision || ticket.Appealed) && ticket.ItemId != null => "owner",
             _ => "applicant"
         };
-        Record(ticket, request.RequestId, hash, viewer.Subject, viewer.Staff, request.Action, audience, request.Message, now);
+        var action = request.Action;
+        var message = request.Message;
+        if (action == "correct-contact") message = "Contact address updated.";
+        if (action == "verify" && settings.Queue(ticket.Instance).Processors is { Length: > 0 } processors)
+        {
+            action += "/" + string.Join("/", processors);
+            message = "Processor review required (" + string.Join(", ", processors) + "). " + message;
+            Notify(ticket, "processor-review");
+        }
+        if (action.StartsWith("confirm/", StringComparison.Ordinal) || action.StartsWith("failed/", StringComparison.Ordinal))
+            message = action + " — " + message;
+        Record(ticket, request.RequestId, hash, viewer.Subject, viewer.Staff, action, audience, message, now);
         if (audience != "internal") Notify(ticket, viewer.Staff ? "response" : request.Action);
-        if (request.Action == "escalate") Notify(ticket, "urgent");
+        if (request.Action == "escalate" || action.StartsWith("failed/", StringComparison.Ordinal)) Notify(ticket, "urgent");
         await Save(ct);
         await transaction.CommitAsync(ct);
         return View(ticket, viewer);

@@ -64,6 +64,16 @@ public sealed class SupportCase
         DueAt = Clocks.Min(c => c.DueAt);
     }
 
+    // The reviewer records the full applicable processor set at verification. A subsequent
+    // configuration change must never silently remove an outstanding obligation.
+    private IEnumerable<string> Outstanding()
+    {
+        var verification = History.SingleOrDefault(e => e.Staff && e.Action.StartsWith("verify/", StringComparison.Ordinal));
+        if (verification == null) return [];
+        return verification.Action.Split('/').Skip(1).Where(processor =>
+            !History.Any(e => e.Staff && e.Action == "confirm/" + processor && e.Revision > verification.Revision));
+    }
+
     public string[] Allowed(string? subject, bool staff, bool custody, DateTime now, bool owner = false)
     {
         if (RedactedAt != null) return [];
@@ -71,7 +81,12 @@ public sealed class SupportCase
         if (!staff)
         {
             if (Status != "closed" && (!owner || Appealed)) actions.Add("reply");
-            if (Status == "closed" && !Appealed && ClosedAt > now.AddDays(-30) &&
+            if (!owner && !Appealed && Status != "closed" && ItemId == null && Kind == "privacy" && !Verified)
+            {
+                actions.Add("correct-contact");
+                if (Clocks.All(c => c.Category == "privacy")) actions.Add("withdraw");
+            }
+            if (Status == "closed" && !Appealed && !History.Any(e => e.Action == "withdraw") && ClosedAt > now.AddDays(-30) &&
                 (owner ? Restriction == true : ItemId == null && Kind is "privacy" or "report"))
                 actions.Add("appeal");
             return actions.ToArray();
@@ -84,10 +99,16 @@ public sealed class SupportCase
         if (Status == "appealed") actions.AddRange(["uphold", "overturn"]);
         else
         {
+            var outstanding = Outstanding().ToArray();
             if (Clocks.Any(c => c.Category == "privacy") && !Verified) actions.Add("verify");
             else if (ItemId != null) actions.AddRange(["restrict", "restore"]);
-            else actions.Add("resolve");
-            if (ItemId == null) actions.Add("dismiss");
+            else if (outstanding.Length == 0) actions.Add("resolve");
+            foreach (var processor in outstanding)
+            {
+                actions.Add("confirm/" + processor);
+                actions.Add("failed/" + processor);
+            }
+            if (ItemId == null && outstanding.Length == 0) actions.Add("dismiss");
         }
         return actions.ToArray();
     }
@@ -99,6 +120,18 @@ public sealed class SupportCase
             throw new Rejection(403, "case-action-denied", "You cannot take this action on the case.");
         switch (request.Action)
         {
+            case "correct-contact":
+                if (!Protocol.Text(request.Message, 254) ||
+                    !System.Net.Mail.MailAddress.TryCreate(request.Message, out var address) || address.Address != request.Message)
+                    throw Rejection.Invalid();
+                Contact = request.Message;
+                break;
+            case "withdraw":
+                Status = "closed";
+                ClosedAt = now;
+                DueAt = null;
+                foreach (var clock in Clocks.Where(c => c.ClosedAt == null)) clock.ClosedAt = now;
+                break;
             case "assign":
                 Assignee = subject;
                 if (Status == "new") Status = "review";
@@ -106,6 +139,7 @@ public sealed class SupportCase
             case "hold": Held = true; break;
             case "release": Held = false; break;
             case "verify": Verified = true; break;
+            case string action when action.StartsWith("failed/", StringComparison.Ordinal):
             case "escalate":
                 if (Status != "appealed") Status = "escalated";
                 Priority = "urgent";

@@ -100,7 +100,30 @@ export class Desk {
   private readonly http = inject(HttpClient);
   protected readonly session = inject(Session);
   protected readonly kindName = kindName;
-  protected readonly actions = actions;
+  protected readonly actions = computed<CaseAction[]>(() => {
+    const steps = this.active()?.actions ?? [];
+    return [
+      ...actions,
+      ...steps.flatMap((id): CaseAction[] => {
+        const match = /^(confirm|failed)\/([a-z][a-z0-9-]{0,62})$/.exec(id);
+        if (!match) return [];
+        const name = match[2];
+        return [
+          match[1] === 'confirm'
+            ? {
+                id,
+                name: $localize`Confirm ${name}`,
+                hint: $localize`Record the receipt and outcome, or explain why this processor is outside scope. Preserve any hold. Do not include customer data.`,
+              }
+            : {
+                id,
+                name: $localize`Report failure at ${name}`,
+                hint: $localize`Record the failure and next step. This alerts the duty reviewer and keeps the request open.`,
+              },
+        ];
+      }),
+    ];
+  });
   protected readonly items = signal<StaffCase[]>([]);
   protected readonly active = signal<StaffCase | null>(null);
   protected readonly saving = signal(false);
@@ -197,7 +220,11 @@ export class Desk {
   }
 
   protected readonly send = (id: string, body: CaseChange) => {
-    if (!caseId(id) || id !== this.active()?.id || !actions.some((a) => a.id === body.action))
+    if (
+      !caseId(id) ||
+      id !== this.active()?.id ||
+      !this.actions().some((a) => a.id === body.action)
+    )
       throw new Error();
     return this.request<StaffCase>('/' + id + '/actions', {}, body);
   };

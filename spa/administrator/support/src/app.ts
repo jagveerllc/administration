@@ -47,6 +47,16 @@ export class SupportApp {
       hint: $localize`Share an update with the support team. Leave out passwords and private images.`,
     },
     {
+      id: 'correct-contact',
+      name: $localize`Correct email`,
+      hint: $localize`Enter only your new email address. This does not change your account or verify your identity.`,
+    },
+    {
+      id: 'withdraw',
+      name: $localize`Withdraw request`,
+      hint: $localize`Confirm why you are withdrawing this privacy request. Withdrawal closes it and preserves the record.`,
+    },
+    {
       id: 'appeal',
       name: $localize`Appeal`,
       hint: $localize`Explain why the decision should change. You can submit one appeal, so include all relevant details.`,
@@ -287,6 +297,44 @@ export class SupportApp {
         $localize`We couldn’t open this request. Check your case ID and private key or try again.`
       );
       if (this.view() === 'case') this.view.set('find');
+    } finally {
+      if (this.epoch === epoch) this.busy.set(false);
+    }
+  }
+
+  protected async download() {
+    const selected = this.selected();
+    if (!selected || this.busy()) return;
+    const epoch = this.epoch;
+    this.busy.set(true);
+    this.problem.set('');
+    try {
+      // Recheck access, including current Team ownership, before producing a portable copy.
+      const item = await this.api.find(selected.id, this.key() || undefined);
+      if (this.epoch !== epoch || this.selected()?.id !== item.id) return;
+      const { id, instance, kind, status, reference, receivedAt } = item;
+      const messages = item.messages
+        .filter((m) => ['operator', 'applicant'].includes(m.author))
+        .map(({ author, message, at }) => ({ author, message, at }));
+      const data = JSON.stringify(
+        { id, instance, kind, status, reference, receivedAt, messages },
+        null,
+        2
+      );
+      const url = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
+      try {
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'support-' + id + '.json';
+        link.click();
+      } finally {
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+    } catch {
+      if (this.epoch === epoch)
+        this.problem.set(
+          $localize`Access could not be confirmed. Reload this request before downloading.`
+        );
     } finally {
       if (this.epoch === epoch) this.busy.set(false);
     }

@@ -14,7 +14,7 @@
       <h1 class="page-title mb-4 mt-2">{{ kindName(item.kind) }}</h1>
       <app-thread
         [record]="item"
-        [actions]="actions"
+        [actions]="actions()"
         [staff]="true"
         [send]="send"
         (updated)="update($event)"
