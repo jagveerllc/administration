@@ -4,6 +4,7 @@ import { InMemoryWebStorage, UserManager, WebStorageStateStore, type User } from
 import { firstValueFrom } from 'rxjs';
 
 export interface OperatorConfig {
+  casesEnabled?: boolean;
   authority: string;
   clientId: string;
   requiredAcr: string;

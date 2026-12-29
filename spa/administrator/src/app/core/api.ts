@@ -7,7 +7,15 @@ export interface Instance {
   id: string;
   name: string;
 }
+export interface Field {
+  key: string;
+  label: string;
+  type: 'text' | 'textarea' | 'datetime';
+  maxLength: number;
+  required: boolean;
+}
 export interface Action {
+  fields?: Field[] | null;
   id: string;
   label: string;
   description: string;
@@ -33,6 +41,7 @@ export interface Row {
   actions: string[];
 }
 export interface Command {
+  readonly values?: Record<string, string>;
   readonly itemId: string;
   readonly manifestSha256: string;
   readonly revision: string;
@@ -62,6 +71,35 @@ function unique<T>(values: T[], key: (item: T) => string): boolean {
   return Array.isArray(values) && new Set(values.map(key)).size === values.length;
 }
 
+function key(name: string): boolean {
+  return (
+    text(name) &&
+    !['constructor', 'prototype'].includes(name) &&
+    /^[A-Za-z][A-Za-z0-9_-]{0,62}$/.test(name)
+  );
+}
+function fieldsOk(fields: Field[] | undefined | null): boolean {
+  return (
+    fields == null ||
+    (unique(fields, (f) => f.key) &&
+      fields.length > 0 &&
+      fields.length <= 12 &&
+      fields.reduce((total, f) => total + f.maxLength, 0) <= 4000 &&
+      fields.every(
+        (f) =>
+          key(f.key) &&
+          text(f.label) &&
+          typeof f.required === 'boolean' &&
+          Number.isInteger(f.maxLength) &&
+          f.maxLength > 0 &&
+          f.maxLength <= 2000 &&
+          (f.type === 'text' ||
+            f.type === 'textarea' ||
+            (f.type === 'datetime' && f.maxLength === 35))
+      ))
+  );
+}
+
 function validResource(resource: Resource): boolean {
   const { columns, actions } = resource;
   return (
@@ -71,17 +109,12 @@ function validResource(resource: Resource): boolean {
     unique(columns, (c) => c.key) &&
     columns.length > 0 &&
     columns.length <= 12 &&
-    columns.every(
-      (c) =>
-        text(c.key) &&
-        !['constructor', 'prototype'].includes(c.key) &&
-        /^[A-Za-z][A-Za-z0-9_-]{0,62}$/.test(c.key) &&
-        text(c.label)
-    ) &&
+    columns.every((c) => key(c.key) && text(c.label)) &&
     unique(actions, (a) => a.id) &&
     actions.every(
       (a) =>
         identifier(a.id) &&
+        fieldsOk(a.fields) &&
         a.id !== 'read' &&
         text(a.label) &&
         typeof a.description === 'string' &&

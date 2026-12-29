@@ -6,15 +6,18 @@
   "version": "0.0.0",
   "scripts": {
     "ng": "ng",
-    "start": "ng serve",
-    "build": "ng build",
-    "watch": "ng build --watch --configuration development",
-    "test": "ng test",
-    "format": "prettier --write \"src/**/*.{ts,html,css}\"",
-    "format:check": "prettier --check \"src/**/*.{ts,html,css}\"",
-    "lint": "ng lint",
+    "start": "ng serve administrator",
+    "build": "ng build administrator",
+    "watch": "ng build administrator --watch --configuration development",
+    "test": "ng test administrator",
+    "format": "prettier --write \"{src,support/src,shared}/**/*.{ts,html,css}\"",
+    "format:check": "prettier --check \"{src,support/src,shared}/**/*.{ts,html,css}\"",
+    "lint": "ng lint administrator && ng lint support",
     "lint:fix": "ng lint --fix",
-    "typecheck": "tsc -p tsconfig.app.json --noEmit && tsc -p tsconfig.spec.json --noEmit"
+    "typecheck": "tsc -p tsconfig.app.json --noEmit && tsc -p tsconfig.spec.json --noEmit && tsc -p support/tsconfig.app.json --noEmit && tsc -p support/tsconfig.spec.json --noEmit",
+    "start:support": "ng serve support --port 4201",
+    "test:support": "ng test support",
+    "build:support": "ng build support"
   },
   "prettier": {
     "printWidth": 100,

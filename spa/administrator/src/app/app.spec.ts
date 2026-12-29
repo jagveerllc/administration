@@ -303,6 +303,94 @@ describe('Operator console', () => {
     expect(root.textContent).toContain('Operator sign-in');
   });
 
+  it('collects only declared fields, preserves dates in UTC and requires every mandatory field', async () => {
+    const listing = await start();
+    listing.flush({ items: [{ id: 'east', name: 'East' }] });
+    await render();
+    const resource = manifest.resources[0];
+    const fields = [
+      { key: 'instrumentName', label: 'Instrument', type: 'text', required: true, maxLength: 40 },
+      { key: 'starts', label: 'Starts', type: 'datetime', required: true, maxLength: 35 },
+      { key: 'optional', label: 'Note', type: 'textarea', required: false, maxLength: 400 },
+    ];
+    http.expectOne('/api/instances/east/manifest').flush({
+      ...manifest,
+      resources: [
+        {
+          ...resource,
+          columns: [...resource.columns, { key: 'starts', label: 'Starts' }],
+          actions: [{ ...resource.actions[0], fields }],
+        },
+      ],
+    });
+    await render();
+    http.expectOne(path).flush({
+      items: [{ ...row, values: { ...row.values, starts: '2030-01-01T02:00:00Z' } }],
+      nextCursor: null,
+    });
+    await render();
+    await click('Review');
+    await click('Grant loan');
+    expect(root.querySelector<HTMLInputElement>('#change-instrumentName')?.value).toBe('Reflector');
+    input('#reason', 'Reviewed');
+    input('#change-instrumentName', ' ');
+    await render();
+    expect(button('Confirm change').disabled).toBe(true);
+    input('#change-instrumentName', 'New name');
+    await render();
+    await click('Confirm change');
+    const post = http.expectOne(path + '/actions/grant');
+    expect(post.request.body.values).toEqual({
+      instrumentName: 'New name',
+      starts: '2030-01-01T02:00:00.000Z',
+      optional: '',
+    });
+    post.flush(null, { status: 400, statusText: 'Invalid' });
+    await render();
+  });
+
+  it('loads only authorized cases and refreshes on a stale revision', async () => {
+    session.config.set({ casesEnabled: true });
+    await list();
+    await click('Cases');
+    const id = '12345678-0000-4000-8000-abc123abc123';
+    const record = {
+      id,
+      kind: 'privacy',
+      status: 'review',
+      instance: 'east',
+      categories: ['privacy'],
+      revision: 4,
+      messages: [],
+      receivedAt: new Date().toISOString(),
+      actions: ['hold', 'unknown'],
+      priority: 'specialist',
+      held: false,
+    };
+    http.expectOne('/api/cases').flush({ items: [record] });
+    await render();
+    await click('Privacy request');
+    http.expectOne('/api/cases/' + id).flush(record);
+    await render();
+    expect(root.textContent).not.toContain('unknown');
+    await click('Place hold');
+    input('#message', 'Pending review');
+    await render();
+    await click('Confirm');
+    const post = http.expectOne('/api/cases/' + id + '/actions');
+    expect(post.request.headers.get('Authorization')).toBe('Bearer spec-token');
+    expect(post.request.body.action).toBe('hold');
+    expect(post.request.body.revision).toBe(4);
+    post.flush(null, { status: 409, statusText: 'Conflict' });
+    await render();
+    await click('Reload case');
+    http.expectOne('/api/cases/' + id).flush({ ...record, actions: ['release'], held: true });
+    await render();
+    expect(root.textContent).toContain('Preservation hold active');
+    expect(root.textContent).toContain('Release hold');
+    session.config.set({});
+  });
+
   it('rejects path injection and oversized search inputs before transport', async () => {
     await expect(api.manifest('../admin')).rejects.toThrow();
     await expect(api.page('east', 'a/../../b', '')).rejects.toThrow();

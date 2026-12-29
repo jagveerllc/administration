@@ -1,4 +1,6 @@
-@import 'tailwindcss';
+@import 'tailwindcss' source(none);
+@source './';
+@source '../shared';
 @import '@jagveerllc/design/tailwind.css';
 @import '@jagveerllc/design/instance.css';
 @source '../node_modules/@jagveerllc/platform/fesm2022/*.mjs';

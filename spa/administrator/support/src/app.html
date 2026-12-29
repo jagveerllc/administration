@@ -1,0 +1,542 @@
+<a href="#main" class="skip-link btn btn-primary" i18n>Skip to content</a>
+<header class="border-b border-line bg-surface">
+  <div
+    class="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-4 py-4 sm:px-8"
+  >
+    <button
+      type="button"
+      class="flex items-center gap-2 font-display text-xl font-semibold tracking-tight"
+      [disabled]="busy()"
+      (click)="home()"
+    >
+      <img alt="" src="mark.svg" width="32" height="32" /><span i18n>Support</span>
+    </button>
+    @if (api.config(); as config) {
+      <nav class="flex flex-wrap items-center gap-2" aria-label="Requests" i18n-aria-label>
+        @if (view() !== 'home') {
+          <button
+            class="btn btn-ghost btn-sm"
+            type="button"
+            [disabled]="busy()"
+            (click)="home()"
+            i18n
+          >
+            All topics
+          </button>
+        }
+        @if (api.member()) {
+          <button
+            class="btn btn-secondary btn-sm"
+            type="button"
+            [disabled]="busy()"
+            (click)="history()"
+            i18n
+          >
+            My requests
+          </button>
+          <button
+            class="btn btn-ghost btn-sm"
+            type="button"
+            [disabled]="busy()"
+            (click)="account(true)"
+            i18n
+          >
+            Sign out
+          </button>
+        } @else {
+          @if (view() !== 'find') {
+            <button
+              type="button"
+              class="btn btn-ghost btn-sm"
+              (click)="home('find')"
+              [disabled]="busy()"
+              i18n
+            >
+              Track a request
+            </button>
+          }
+          @if (config.clientId) {
+            <button
+              class="btn btn-secondary btn-sm"
+              type="button"
+              [disabled]="busy()"
+              (click)="account()"
+              i18n
+            >
+              Sign in
+            </button>
+          }
+        }
+      </nav>
+    }
+  </div>
+</header>
+<main
+  #main
+  id="main"
+  class="mx-auto w-full flex-1 px-4 pb-8 pt-6 focus:outline-none sm:px-8 sm:pt-10"
+  [class]="view() === 'home' ? 'max-w-6xl' : 'max-w-3xl'"
+  tabindex="-1"
+>
+  @if (loading()) {
+    <div class="empty-state" role="status" i18n>Loading support…</div>
+  } @else if (api.config(); as config) {
+    @if (problem() && view() !== 'create') {
+      <p class="notice notice-danger mb-5" role="alert">{{ problem() }}</p>
+    }
+    @switch (view()) {
+      @case ('home') {
+        <div
+          class="hero relative flex items-center justify-between overflow-hidden rounded-3xl px-6 py-8 sm:px-10 sm:py-10"
+        >
+          <div class="relative z-10 max-w-xl">
+            <h1
+              class="font-display text-3xl font-semibold tracking-tight sm:text-[2.65rem] sm:leading-tight"
+              i18n
+            >
+              How can we help?
+            </h1>
+            <p class="mt-2 max-w-lg text-base/6 text-fg-2" i18n>
+              Choose a topic to contact the support team. You can submit a request without an
+              account.
+            </p>
+          </div>
+          <svg
+            class="hidden shrink-0 sm:block sm:w-48 lg:w-64"
+            viewBox="0 0 250 145"
+            aria-hidden="true"
+            fill="none"
+          >
+            <ellipse cx="128" cy="134" rx="92" ry="7" fill="#12746a" opacity=".12" />
+            <g
+              transform="rotate(-8 134 80)"
+              stroke="#155756"
+              stroke-width="2.3"
+              stroke-linejoin="round"
+            >
+              <path d="M55 62 122 13q5-4 10 0l68 49v67H55Z" fill="#2c9786" />
+              <rect x="75" y="25" width="105" height="96" rx="9" fill="#fafffd" />
+              <path
+                d="M93 46h45m-45 13h70m-70 13h51"
+                stroke="#92bdb6"
+                stroke-width="5"
+                stroke-linecap="round"
+              />
+              <path d="M55 62 126 102 200 62v63q0 4-5 4H60q-5 0-5-4Z" fill="#8ce2c9" />
+              <path d="m55 126 65-41q7-5 14 0l66 41q-1 4-6 4H60q-4 0-5-4Z" fill="#bef9e3" />
+            </g>
+            <circle cx="191" cy="88" r="25" fill="#155756" stroke="#e3f7ea" stroke-width="4" />
+            <path
+              d="m181 88 7 7 13-15"
+              stroke="#a6f4db"
+              stroke-width="4"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+            <path
+              d="M32 35v22M21 46h22m171-29v16m-8-8h16M28 99v12m-6-6h12"
+              stroke="#409686"
+              stroke-width="3"
+              stroke-linecap="round"
+            />
+          </svg>
+        </div>
+        <p class="mt-5 flex items-start gap-2 text-sm/6 text-fg-2">
+          <svg
+            class="mt-0.5 size-5 shrink-0 text-warning-fg"
+            viewBox="0 0 24 24"
+            aria-hidden="true"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linejoin="round"
+          >
+            <path d="m12 3 10 18H2zM12 9v5m0 2v2" />
+          </svg>
+          <span i18n
+            >If someone is in immediate danger, contact local emergency services now. This form is
+            not monitored in real time.</span
+          >
+        </p>
+        <div class="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          @for (topic of kinds; track topic.id) {
+            <button
+              type="button"
+              class="topic group flex flex-col items-start rounded-2xl border border-line bg-surface p-5 text-left transition-colors hover:border-accent-fg focus-visible:border-accent-fg"
+              (click)="begin(topic.id)"
+            >
+              <span class="mb-4 flex w-full items-center justify-between">
+                <span
+                  class="grid size-10 place-items-center rounded-xl bg-accent-soft text-accent-fg"
+                >
+                  <svg
+                    width="22"
+                    height="22"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    stroke-width="1.75"
+                    viewBox="0 0 24 24"
+                    aria-hidden="true"
+                  >
+                    <path [attr.d]="topic.path" />
+                  </svg>
+                </span>
+                <svg
+                  width="19"
+                  height="19"
+                  class="text-fg-3 group-hover:text-accent-fg"
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                >
+                  <path d="M4 12h16m-7-7 7 7-7 7" />
+                </svg>
+              </span>
+              <span class="text-base font-semibold">{{ topic.name }}</span>
+              <span class="mt-1 text-sm/5 text-fg-3">{{ topic.hint }}</span>
+            </button>
+          }
+        </div>
+      }
+      @case ('create') {
+        <h1 class="page-title">{{ kindName(kind()) }}</h1>
+        <p class="page-subtitle" i18n>
+          Give the team enough information to locate the issue. Fields labeled optional can be left
+          blank.
+        </p>
+        <form
+          class="card mt-6 space-y-5 p-5 sm:p-7"
+          autocomplete="off"
+          ngNativeValidate
+          (ngSubmit)="submit()"
+        >
+          <fieldset class="space-y-5" [disabled]="!!pending()">
+            <div>
+              <label class="label" for="service" i18n>Service</label>
+              <select class="select" name="service" id="service" [(ngModel)]="instance" required>
+                @for (service of config.instances; track service.id) {
+                  <option [value]="service.id">{{ service.name }}</option>
+                }
+              </select>
+            </div>
+            <div>
+              <label class="label" for="reference" i18n>Link or reference (optional)</label>
+              <input
+                class="input"
+                id="reference"
+                name="reference"
+                maxlength="500"
+                [(ngModel)]="reference"
+                spellcheck="false"
+                aria-describedby="ref-help"
+              />
+              <p id="ref-help" class="hint" i18n>
+                Check any prefilled text. Remove private access codes and sign-in links.
+              </p>
+            </div>
+            <details class="rounded-xl border border-line px-4 py-3">
+              <summary class="cursor-pointer text-sm font-medium" i18n>
+                Other topics that apply (optional)
+              </summary>
+              <div class="mt-3 grid gap-3 sm:grid-cols-2">
+                @for (topic of kinds; track topic.id) {
+                  @if (kind() !== topic.id) {
+                    <label class="flex gap-2 text-sm"
+                      ><input
+                        type="checkbox"
+                        class="size-4 shrink-0 accent-accent"
+                        [checked]="additional().includes(topic.id)"
+                        (change)="toggle(topic.id)"
+                      />{{ topic.name }}</label
+                    >
+                  }
+                }
+              </div>
+            </details>
+            @if (
+              kind() === 'threat' ||
+              kind() === 'child-safety' ||
+              additional().includes('threat') ||
+              additional().includes('child-safety')
+            ) {
+              <p class="notice notice-warning" i18n>
+                If someone is in immediate danger, contact local emergency services now. Do not
+                download or share images of abuse.
+              </p>
+            }
+            <div>
+              <label class="label" for="details" i18n>What happened?</label>
+              <div class="mb-2 text-sm/5 text-fg-2" id="guide">
+                @switch (kind()) {
+                  @case ('privacy') {
+                    <p i18n>
+                      Describe the data and the action you want us to take. We may need to verify
+                      your authority before acting.
+                    </p>
+                  }
+                  @case ('bug') {
+                    <p i18n>
+                      Include the steps, device and browser, and describe what you expected to see.
+                    </p>
+                  }
+                  @case ('copyright') {
+                    <p i18n>
+                      Identify the original work and the material to remove. Include your authority
+                      to act, contact information, a good-faith statement, an accuracy statement
+                      under penalty of perjury and your signature.
+                    </p>
+                  }
+                  @case ('counter-notice') {
+                    <p i18n>
+                      Identify the removed work and its former location. Include your signature,
+                      contact information, a statement under penalty of perjury of mistake or
+                      misidentification, consent to the applicable federal court’s jurisdiction and
+                      acceptance of service.
+                    </p>
+                  }
+                  @case ('intimate-imagery') {
+                    <p i18n>
+                      Describe where to find the content, explain why it was shared without consent
+                      and include your signature and authority to act. Do not send the images.
+                    </p>
+                  }
+                  @default {
+                    <p i18n>Describe the issue and tell us what you’d like the team to do.</p>
+                  }
+                }
+              </div>
+              <textarea
+                id="details"
+                name="details"
+                rows="6"
+                class="textarea"
+                [(ngModel)]="details"
+                required
+                maxlength="2000"
+                spellcheck="false"
+                aria-describedby="guide safe"
+              ></textarea>
+              <div class="mt-1 flex justify-between gap-3 text-xs/5 text-fg-3">
+                <span id="safe" i18n
+                  >Leave out passwords, identity documents and private images.</span
+                >
+                <span class="shrink-0">{{ details().length }} / 2000</span>
+              </div>
+            </div>
+            <div>
+              <label class="label" for="contact" i18n>Contact email (optional)</label>
+              <input
+                id="contact"
+                name="contact"
+                class="input"
+                type="email"
+                [(ngModel)]="contact"
+                maxlength="254"
+                spellcheck="false"
+                aria-describedby="contact-hint"
+              />
+              <p class="hint" id="contact-hint" i18n>Check the case here for replies.</p>
+            </div>
+            <label class="flex gap-3 text-sm/5">
+              <input
+                type="checkbox"
+                class="size-4 shrink-0 accent-accent"
+                [(ngModel)]="representative"
+                name="representative"
+              />
+              <span i18n>I’m authorized to act on someone else’s behalf.</span>
+            </label>
+          </fieldset>
+          @if (problem()) {
+            <p class="notice notice-danger" role="alert">{{ problem() }}</p>
+          }
+          <div class="flex flex-wrap gap-3 border-t border-line pt-5">
+            <button type="submit" class="btn btn-primary" [disabled]="busy() || !details().trim()">
+              @if (busy()) {
+                <span i18n>Submitting…</span>
+              } @else if (pending()) {
+                <span i18n>Retry request</span>
+              } @else {
+                <span i18n>Submit request</span>
+              }
+            </button>
+            <button
+              type="button"
+              class="btn btn-secondary"
+              (click)="home()"
+              [disabled]="busy()"
+              i18n
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      }
+      @case ('find') {
+        <h1 class="page-title" i18n>Track a request</h1>
+        <p class="page-subtitle" i18n>
+          Enter the case ID and private key shown when you submitted your guest request.
+        </p>
+        <form
+          class="card mt-6 space-y-5 p-6"
+          role="search"
+          autocomplete="off"
+          ngNativeValidate
+          (ngSubmit)="open(id(), key())"
+        >
+          <div>
+            <label class="label" for="ticket" i18n>Case ID</label>
+            <input
+              class="input font-mono"
+              id="ticket"
+              name="ticket"
+              required
+              maxlength="36"
+              [(ngModel)]="id"
+              spellcheck="false"
+            />
+          </div>
+          <div>
+            <label class="label" for="key" i18n>Private key</label>
+            <input
+              class="input font-mono"
+              id="key"
+              name="key"
+              type="password"
+              required
+              maxlength="64"
+              autocomplete="off"
+              spellcheck="false"
+              [(ngModel)]="key"
+            />
+          </div>
+          <button
+            class="btn btn-primary"
+            [disabled]="busy() || !id().trim() || !key().trim()"
+            type="submit"
+            i18n
+          >
+            Open case
+          </button>
+        </form>
+      }
+      @case ('history') {
+        <h1 class="page-title" i18n>My requests</h1>
+        <p class="page-subtitle mb-5" i18n>Requests and decisions connected to this account.</p>
+        @if (!busy() && !problem() && !cases().length) {
+          <p class="empty-state card" i18n>No requests yet.</p>
+        }
+        <ul class="space-y-3">
+          @for (item of cases(); track item.id) {
+            <li>
+              <button
+                class="card flex w-full flex-wrap items-center justify-between gap-3 p-5 text-left hover:border-accent-fg"
+                (click)="open(item.id)"
+                type="button"
+                [disabled]="busy()"
+              >
+                <span
+                  ><span class="block font-semibold">{{ kindName(item.kind) }}</span
+                  ><span class="text-sm text-fg-3"
+                    >{{ serviceName(config.instances, item.instance) }} ·
+                    {{ item.receivedAt | date: 'mediumDate' }}</span
+                  ></span
+                >
+                <span
+                  class="rounded-full bg-accent-soft px-3 py-1 text-sm font-medium capitalize text-accent-fg"
+                  >{{ item.status }}</span
+                >
+              </button>
+            </li>
+          }
+        </ul>
+        @if (cursor()) {
+          <button
+            class="btn btn-secondary mt-4"
+            type="button"
+            [disabled]="busy()"
+            (click)="history(true)"
+            i18n
+          >
+            Load more
+          </button>
+        }
+      }
+      @case ('case') {
+        @if (selected(); as item) {
+          @if (receipt()) {
+            <section
+              class="mb-7 rounded-2xl border border-accent-line bg-accent-soft p-5 sm:p-6"
+              aria-labelledby="receipt"
+            >
+              <h2 id="receipt" class="section-title mb-2" role="status" i18n>Request received</h2>
+              @if (key()) {
+                <p class="mb-4 text-sm/6" i18n>
+                  Save both values before leaving. Anyone with them can read this case and send
+                  messages. This browser won’t remember them.
+                </p>
+                <div class="space-y-3">
+                  <app-copy-field label="Case ID" i18n-label [text]="item.id" />
+                  <app-copy-field label="Private key" i18n-label [text]="key()" secret />
+                </div>
+              } @else {
+                <p class="text-sm" i18n>Open My requests when signed in to check for replies.</p>
+              }
+            </section>
+          }
+          <p class="eyebrow wrap-anywhere">
+            {{ serviceName(config.instances, item.instance) }} · {{ item.status }}
+          </p>
+          <h1 class="page-title mb-1 mt-2">{{ kindName(item.kind) }}</h1>
+          <p class="mb-5 wrap-anywhere font-mono text-xs text-fg-3">{{ item.id }}</p>
+          <app-thread
+            [record]="item"
+            [actions]="actions"
+            [send]="send"
+            (saving)="busy.set($event)"
+            (updated)="selected.set($event)"
+            (reload)="open(item.id, key())"
+            (login)="account()"
+          />
+          <button
+            type="button"
+            class="btn btn-secondary mt-7"
+            [disabled]="busy()"
+            (click)="home()"
+            i18n
+          >
+            Close case view
+          </button>
+        }
+      }
+    }
+  } @else {
+    <p class="notice notice-danger mb-3" role="alert">{{ problem() }}</p>
+    <p class="mb-4 text-sm" i18n>
+      If someone is in immediate danger, contact local emergency services now.
+    </p>
+    <button type="button" class="btn btn-secondary" (click)="start()" i18n>Try again</button>
+  }
+</main>
+<footer
+  class="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-7 text-sm text-fg-3 sm:px-8"
+>
+  @if (api.config()?.fallbackEmail || fallback; as email) {
+    <p class="wrap-anywhere">
+      <span class="me-1" i18n>Prefer email?</span>
+      <a
+        class="font-medium text-accent-fg underline underline-offset-4"
+        [href]="'mailto:' + email"
+        >{{ email }}</a
+      >
+    </p>
+  }
+  @if (api.config(); as config) {
+    <a [href]="config.sourceUrl" target="_blank" rel="noopener noreferrer" i18n>Source code</a>
+  }
+</footer>

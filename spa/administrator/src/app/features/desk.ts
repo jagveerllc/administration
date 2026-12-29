@@ -1,0 +1,210 @@
+import { DatePipe } from '@angular/common';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { Component, computed, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { firstValueFrom } from 'rxjs';
+import {
+  Case,
+  CaseAction,
+  CaseChange,
+  caseId,
+  kindName,
+  privateRequest,
+} from '../../../shared/case';
+import { Thread } from '../../../shared/thread';
+import { Session } from '../core/session';
+
+interface StaffCase extends Case {
+  held: boolean;
+  assignee: string | null;
+  contact: string | null;
+  representative: boolean;
+  priority: string;
+}
+
+const actions: CaseAction[] = [
+  {
+    id: 'assign',
+    name: $localize`Assign to me`,
+    hint: $localize`Explain why you are taking responsibility for this case.`,
+  },
+  {
+    id: 'note',
+    name: $localize`Add private note`,
+    hint: $localize`For the review team only. Keep sensitive evidence out of notes.`,
+  },
+  {
+    id: 'reply',
+    name: $localize`Send reply`,
+    hint: $localize`The applicant will see this message. Exclude private details about other people.`,
+  },
+  {
+    id: 'verify',
+    name: $localize`Record verification`,
+    hint: $localize`Explain which checks you completed. Do not include identity documents or credentials.`,
+  },
+  {
+    id: 'escalate',
+    name: $localize`Escalate`,
+    hint: $localize`Describe the urgency and who needs to review this case.`,
+  },
+  {
+    id: 'hold',
+    name: $localize`Place hold`,
+    hint: $localize`Record the authority, scope and next review date for preservation.`,
+  },
+  {
+    id: 'release',
+    name: $localize`Release hold`,
+    hint: $localize`Confirm the authority to end preservation and explain your decision.`,
+  },
+  {
+    id: 'restrict',
+    name: $localize`Restrict access`,
+    hint: $localize`Explain why this item requires a restriction and cite the applicable rule.`,
+  },
+  {
+    id: 'restore',
+    name: $localize`Restore access`,
+    hint: $localize`Explain why this restriction can be removed. Check for other applicable restrictions first.`,
+  },
+  {
+    id: 'resolve',
+    name: $localize`Resolve case`,
+    hint: $localize`Describe the resolution for the applicant. Omit private notes and protected evidence.`,
+  },
+  {
+    id: 'dismiss',
+    name: $localize`Dismiss case`,
+    hint: $localize`Give the applicant a reason for dismissal and explain any available remedies.`,
+  },
+  {
+    id: 'uphold',
+    name: $localize`Uphold decision`,
+    hint: $localize`Explain the independent review and why the original decision stands.`,
+  },
+  {
+    id: 'overturn',
+    name: $localize`Overturn decision`,
+    hint: $localize`Explain the independent review, revised decision and remedy.`,
+  },
+];
+
+@Component({
+  selector: 'app-desk',
+  imports: [FormsModule, DatePipe, Thread],
+  templateUrl: './desk.html',
+  host: { class: 'mx-auto block w-full max-w-7xl px-4 py-7 sm:px-6 lg:px-8' },
+})
+export class Desk {
+  private readonly http = inject(HttpClient);
+  protected readonly session = inject(Session);
+  protected readonly kindName = kindName;
+  protected readonly actions = actions;
+  protected readonly items = signal<StaffCase[]>([]);
+  protected readonly active = signal<StaffCase | null>(null);
+  protected readonly saving = signal(false);
+  protected readonly loading = signal(false);
+  protected readonly issue = signal('');
+  protected readonly status = signal('');
+  protected readonly instance = signal('');
+  protected readonly next = signal<string | null>(null);
+  protected readonly statuses = ['new', 'review', 'escalated', 'closed', 'appealed'];
+  protected readonly held = computed(() => this.items().filter((item) => item.held).length);
+  protected readonly overdue = computed(
+    () => this.items().filter((item) => this.pastDue(item)).length
+  );
+  private epoch = 0;
+  private filter: Record<string, string> = {};
+
+  constructor() {
+    void this.load();
+  }
+
+  protected pastDue(item: StaffCase) {
+    return item.status !== 'closed' && !!item.dueAt && Date.parse(item.dueAt) < Date.now();
+  }
+
+  private async request<T>(suffix: string, params: Record<string, string> = {}, body?: CaseChange) {
+    try {
+      return await firstValueFrom(
+        this.http.request<T>(body ? 'POST' : 'GET', '/api/cases' + suffix, {
+          ...privateRequest,
+          params,
+          body,
+          headers: { Authorization: 'Bearer ' + this.session.access() },
+        })
+      );
+    } catch (error) {
+      if (error instanceof HttpErrorResponse && error.status === 401) this.session.expire();
+      throw error;
+    }
+  }
+
+  protected async load(append = false) {
+    if (this.saving()) return;
+    const epoch = ++this.epoch;
+    this.issue.set('');
+    this.loading.set(true);
+    this.active.set(null);
+    if (!append) {
+      this.items.set([]);
+      this.next.set(null);
+      this.filter = {};
+      if (this.status()) this.filter['status'] = this.status();
+      if (this.instance().trim()) this.filter['instance'] = this.instance().trim();
+    }
+    const cursor = this.next();
+    const params = cursor ? { ...this.filter, cursor } : this.filter;
+    try {
+      const page = await this.request<{ items: StaffCase[]; nextCursor?: string }>('', params);
+      if (epoch !== this.epoch) return;
+      if (!page.items.every((item) => caseId(item.id))) throw new Error();
+      this.items.update((rows) => [
+        ...rows,
+        ...page.items.filter((item) => !rows.some((r) => r.id === item.id)),
+      ]);
+      this.next.set(page.nextCursor && page.nextCursor !== cursor ? page.nextCursor : null);
+    } catch (error) {
+      if (epoch === this.epoch)
+        this.issue.set(
+          error instanceof HttpErrorResponse && error.status === 403
+            ? $localize`You don’t have permission to view cases.`
+            : $localize`Could not load cases. Check the filters and try again.`
+        );
+    } finally {
+      if (epoch === this.epoch) this.loading.set(false);
+    }
+  }
+
+  protected async open(id: string) {
+    if (this.saving() || !caseId(id)) return;
+    const epoch = ++this.epoch;
+    this.issue.set('');
+    this.active.set(null);
+    this.loading.set(true);
+    try {
+      const item = await this.request<StaffCase>('/' + id);
+      if (epoch !== this.epoch) return;
+      if (item.id !== id) throw new Error();
+      this.update(item);
+    } catch {
+      if (epoch === this.epoch)
+        this.issue.set($localize`This case is unavailable. Refresh the queue to check access.`);
+    } finally {
+      if (epoch === this.epoch) this.loading.set(false);
+    }
+  }
+
+  protected readonly send = (id: string, body: CaseChange) => {
+    if (!caseId(id) || id !== this.active()?.id || !actions.some((a) => a.id === body.action))
+      throw new Error();
+    return this.request<StaffCase>('/' + id + '/actions', {}, body);
+  };
+
+  protected update(record: Case) {
+    const item = record as StaffCase;
+    this.active.set(item);
+    this.items.update((rows) => rows.map((row) => (row.id === item.id ? item : row)));
+  }
+}

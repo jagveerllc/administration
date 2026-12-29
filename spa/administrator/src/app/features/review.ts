@@ -45,6 +45,23 @@ export class Review {
     this.resource().actions.filter((a) => this.row().actions.includes(a.id))
   );
   protected readonly action = signal<Action | null>(null);
+  protected readonly values = signal<Record<string, string>>({});
+  protected readonly fieldsValid = computed(
+    () =>
+      this.action()?.fields?.every((field) => {
+        const value = this.values()[field.key] ?? '';
+        return (
+          (!field.required || value.trim().length > 0) &&
+          value.length <= field.maxLength &&
+          (field.type !== 'datetime' || !value || Number.isFinite(Date.parse(value + 'Z')))
+        );
+      }) ?? true
+  );
+
+  protected update(key: string, value: string): void {
+    if (!this.command()) this.values.update((current) => ({ ...current, [key]: value }));
+  }
+
   protected readonly reason = signal('');
   protected readonly command = signal<Command | null>(null);
   protected readonly busy = signal(false);
@@ -61,6 +78,20 @@ export class Review {
 
   protected choose(action: Action | null): void {
     if (this.busy() || this.command()) return;
+    this.values.set(
+      Object.fromEntries(
+        (action?.fields ?? []).map((field) => {
+          const value = cell(this.row(), field.key);
+          // The input always shows UTC, independent of locale or daylight saving.
+          if (field.type !== 'datetime') return [field.key, value];
+          const stamp = Date.parse(value);
+          return [
+            field.key,
+            Number.isFinite(stamp) ? new Date(stamp).toISOString().slice(0, -1) : '',
+          ];
+        })
+      )
+    );
     this.action.set(action);
     this.reason.set('');
     this.focus();
@@ -71,6 +102,7 @@ export class Review {
     const reason = this.reason().trim();
     if (
       !action ||
+      !this.fieldsValid() ||
       !this.actions().includes(action) ||
       this.busy() ||
       this.receipt() ||
@@ -88,6 +120,19 @@ export class Review {
       revision: this.row().revision,
       manifestSha256: this.manifestSha256(),
       reason,
+      ...(action.fields?.length
+        ? {
+            values: Object.fromEntries(
+              action.fields.map((field) => {
+                const value = this.values()[field.key];
+                return [
+                  field.key,
+                  value && field.type === 'datetime' ? new Date(value + 'Z').toISOString() : value,
+                ];
+              })
+            ),
+          }
+        : {}),
     };
     this.command.set(command);
     this.busy.set(true);

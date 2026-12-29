@@ -31,6 +31,47 @@
           <p class="mt-1 text-fg-2" dir="auto">{{ pending.description }}</p>
         }
       </div>
+      @for (field of pending.fields; track field.key) {
+        <div>
+          <label class="label provider-text" [for]="'change-' + field.key">
+            <bdi>{{ field.label }}</bdi>
+            @if (field.type === 'datetime') {
+              <span i18n> (UTC)</span>
+            }
+            @if (field.required) {
+              <span i18n> (required)</span>
+            }
+          </label>
+          @if (field.type === 'textarea') {
+            <textarea
+              class="textarea"
+              rows="4"
+              [id]="'change-' + field.key"
+              [required]="field.required"
+              [maxLength]="field.maxLength"
+              [ngModel]="values()[field.key]"
+              (ngModelChange)="update(field.key, $event)"
+              [readOnly]="!!command()"
+              autocomplete="off"
+              spellcheck="false"
+            ></textarea>
+          } @else {
+            <input
+              [type]="field.type === 'datetime' ? 'datetime-local' : 'text'"
+              class="input min-w-0"
+              [id]="'change-' + field.key"
+              [required]="field.required"
+              [maxLength]="field.maxLength"
+              [attr.step]="field.type === 'datetime' ? '0.001' : null"
+              [ngModel]="values()[field.key]"
+              (ngModelChange)="update(field.key, $event)"
+              [readOnly]="!!command()"
+              autocomplete="off"
+              spellcheck="false"
+            />
+          }
+        </div>
+      }
       <div>
         <label class="label" for="reason">
           @if (pending.requiresReason) {
@@ -166,7 +207,7 @@
       <button
         type="button"
         class="btn btn-primary"
-        [disabled]="busy() || (pending.requiresReason && !reason().trim())"
+        [disabled]="busy() || !fieldsValid() || (pending.requiresReason && !reason().trim())"
         (click)="confirm()"
       >
         @if (busy()) {

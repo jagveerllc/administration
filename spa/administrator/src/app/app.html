@@ -22,7 +22,39 @@
 </header>
 <main id="main" tabindex="-1" class="flex flex-1 flex-col focus:outline-none">
   @if (session.operator()) {
-    <app-console />
+    @if (session.config()?.casesEnabled) {
+      <nav
+        class="mx-auto flex w-full max-w-7xl gap-5 border-b border-line px-4 pt-3 text-sm font-medium sm:px-6 lg:px-8"
+        aria-label="Operator areas"
+        i18n-aria-label
+      >
+        <button
+          class="border-b-2 px-1 py-2 aria-pressed:border-accent-fg aria-pressed:text-accent-fg"
+          [class.border-transparent]="desk()"
+          type="button"
+          [attr.aria-pressed]="!desk()"
+          (click)="desk.set(false)"
+          i18n
+        >
+          Instances
+        </button>
+        <button
+          class="border-b-2 px-1 py-2 aria-pressed:border-accent-fg aria-pressed:text-accent-fg"
+          [class.border-transparent]="!desk()"
+          type="button"
+          [attr.aria-pressed]="desk()"
+          (click)="desk.set(true)"
+          i18n
+        >
+          Cases
+        </button>
+      </nav>
+    }
+    @if (desk() && session.config()?.casesEnabled) {
+      <app-desk />
+    } @else {
+      <app-console />
+    }
   } @else {
     <div class="gate grid flex-1 place-items-center px-4 py-12">
       <section
