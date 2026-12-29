@@ -15,6 +15,7 @@ public sealed class ProcessorReceiptTests
     {
         public string[] Keys { get; set; } = [];
         public string Status { get; set; } = "pending";
+        public bool BadFirstCharset { get; set; }
         public bool Swapped { get; set; }
         public bool Wrong { get; set; }
         public Func<Task>? DuringRead { get; set; }
@@ -32,7 +33,7 @@ public sealed class ProcessorReceiptTests
             Assert.Equal(identity ? 4 : 2, body.EnumerateObject().Count());
             if (identity) Assert.Equal("member", body.GetProperty("subject").GetString());
             Assert.Equal(2, body.GetProperty("verificationRevision").GetInt32());
-            return new(HttpStatusCode.OK)
+            var reply = new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = JsonContent.Create(new
                 {
@@ -41,7 +42,68 @@ public sealed class ProcessorReceiptTests
                     status = Status, receipt = Status == "fulfilled" ? new string('a', 64) : null
                 })
             };
+            if (BadFirstCharset && Calls == 1)
+            {
+                // A real remote body is already serialized when a malformed header arrives.
+                using var content = reply.Content;
+                reply.Content = new ByteArrayContent(await content.ReadAsByteArrayAsync(ct));
+                reply.Content.Headers.ContentType = new("application/json") { CharSet = "unknown" };
+            }
+            return reply;
         }
+    }
+
+    [Fact]
+    public void Deletion_status_uses_only_the_registered_identity_service()
+    {
+        var key = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+        var independent = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+        SupportSettings Policy(string origin, string instance) => new()
+        {
+            Enabled = true, FallbackEmail = "team@example.test",
+            Review = new("https://accounts.example.test", "north", independent),
+            Queues = [new()
+            {
+                Id = instance, Name = "Support", Reviewers = ["staff"], Specialists = ["staff"],
+                Receipts = [new("account-deletion", origin, key)]
+            }]
+        };
+        Policy("https://accounts.example.test", "north").Validate(new());
+        Assert.Throws<InvalidOperationException>(() => Policy("https://other.example.test", "north").Validate(new()));
+        Assert.Throws<InvalidOperationException>(() => Policy("https://accounts.example.test", "south").Validate(new()));
+    }
+
+    [Fact]
+    public async Task A_malformed_first_response_cannot_prevent_reconciliation_of_later_pages()
+    {
+        var queue = "batch-" + Guid.NewGuid().ToString("N");
+        using var source = new Source(queue) { BadFirstCharset = true, Status = "fulfilled" };
+        await using var app = new ConsoleFactory { Queue = queue, UseCases = true, Receipts = source, PollReceipts = true };
+        source.Keys = app.ReceiptKeys;
+        await using var db = app.Database();
+        var route = app.Services.GetRequiredService<SupportSettings>().Queue(queue);
+        for (int i = 0; i < 26; i++)
+        {
+            var ticket = new SupportCase
+            {
+                Instance = queue, Kind = "privacy", Reference = "", ReceivedAt = DateTime.UtcNow,
+                Verified = true, Revision = 2
+            };
+            ticket.Route(["privacy"], ticket.ReceivedAt);
+            ticket.History.Add(new CaseEntry
+            {
+                CaseId = ticket.Id, Revision = 2, RequestId = Guid.NewGuid(), Fingerprint = "test",
+                Staff = true, Subject = "reviewer", Action = "verify/" + ProcessorReceipts.Token(route, "mail"),
+                Audience = "internal", Message = "Verified", At = ticket.ReceivedAt
+            });
+            db.Add(ticket);
+        }
+        await db.SaveChangesAsync();
+        await app.Services.GetRequiredService<ReceiptReconciliation>().Run(default);
+        Assert.Equal(26, source.Calls);
+        Assert.Single(await db.Notices.Where(n => n.Instance == queue && n.Topic == "urgent").ToArrayAsync());
+        Assert.Equal(25, await db.Entries.CountAsync(e => e.Action == "confirm/mail" &&
+            db.Cases.Any(c => c.Id == e.CaseId && c.Instance == queue)));
     }
 
     [Fact]
