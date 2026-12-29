@@ -77,6 +77,8 @@ public sealed class SurfaceTests
         await using var console = new ConsoleFactory { UseCases = true, Settings = Settings("operator") };
         (await console.Connect("reviewer").GetAsync("/api/cases")).EnsureSuccessStatusCode();
         Assert.Equal(HttpStatusCode.NotFound, (await console.Connect(null).GetAsync("/api/support/config")).StatusCode);
+        var policies = (await console.Connect(null).GetFromJsonAsync<JsonElement>("/api/config")).GetProperty("customization").GetProperty("links");
+        Assert.Equal(["privacy", "source"], policies.EnumerateObject().Select(link => link.Name));
 
         await using var members = new ConsoleFactory { UseCases = true, Settings = Settings("support") };
         var guest = members.Connect(null);

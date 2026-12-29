@@ -10,7 +10,8 @@ using Jagveer.Platform.Runtime.Tools;
 internal static class SiteConfiguration
 {
     public static object Console(Registration registration, SupportSettings support) =>
-        For("Administration", "administration", registration, registration.ClientId, [("support", registration.SupportUrl)],
+        For("Administration", "administration", registration, registration.ClientId,
+            [("terms", support.TermsUrl), ("privacy", support.PrivacyUrl), ("support", registration.SupportUrl)],
             new { registration.RequiredAcr, CasesEnabled = support.Enabled });
 
     public static object Support(Registration registration, SupportSettings support) =>

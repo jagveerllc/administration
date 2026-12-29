@@ -53,7 +53,7 @@ review.
 Copy [the public example](../examples/support.json) to `secrets/support.json`. Match the private
 queue IDs, names, issuer and source URL. Use an actively monitored mailbox. Leave out providers,
 reviewer lists, dispatch settings, retention and item keys. The public site ignores them. `Support.TermsUrl` and
-`Support.PrivacyUrl` are linked at its foot. The privacy policy should say what Support keeps and for how long. For optional member history, configure
+`Support.PrivacyUrl` are linked at the foot of both sites. The privacy policy should say what Support keeps and for how long. For optional member history, configure
 the [dedicated client](../identity/README.md#optional-support-sign-in). For Team appeals add
 `Support.Ownership` with an HTTPS `Origin` for Accounts, `InstanceId` and a unique Base64
 `OwnerKey` matching Accounts `ProfileSupport:OwnerKey`. Support queries current owner workspace IDs for the signed-in subject and
