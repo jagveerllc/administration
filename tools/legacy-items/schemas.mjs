@@ -14,7 +14,8 @@ const current = {
 // The creator migrations leave all report, restriction and staff tables unchanged.
 const creators = { tables: current.tables, history: [...current.history, ...pins['source-creators'].history] }
 const remedies = { tables: current.tables, history: [...creators.history, ...pins['source-remedies'].history] }
-const reviewed = [legacy, current, creators, remedies]
+const support = { tables: current.tables, history: [...remedies.history, ...pins['source-support'].history] }
+const reviewed = [legacy, current, creators, remedies, support]
 export const sources = reviewed.map(schema => schema.history.at(-1))
 export const target = pins.target.history.at(-1)
 

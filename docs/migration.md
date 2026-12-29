@@ -10,6 +10,7 @@ matching backups to isolated databases for rehearsal. The supported releases are
 | Accounts with staff review history | `20261229071353_StaffReviewProvenance` | `source-current.sql` |
 | Accounts with the creator marketplace schema | `20261229100200_CreatorSettlement` | `source-creators.sql` |
 | Accounts with reviewed buyer remedies | `20261229103000_CreatorRemedies` | `source-remedies.sql` |
+| Accounts with order support | `20261229104500_MarketplaceSupport` | `source-support.sql` |
 | Administration | `20261229073029_RotateDispatch` | `target.sql` |
 
 The tool compares every migration ID and the column names, types, nullability and key
