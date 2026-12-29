@@ -76,12 +76,24 @@ class Ledger:
         now = int(time.time())
         with closing(self.open()) as db, db:
             db.execute("BEGIN IMMEDIATE")
+            # Preparing a report and confirming delivery require separate approvals and
+            # different adapter IDs. Both must address exactly the same assignment.
+            prior = db.execute("SELECT binding,status FROM jobs WHERE scope=?", (item,)).fetchone()
+            # Early development builds stored both kinds as fulfilled. Downgrade only
+            # an exactly matched preparation, never credit it toward final disposition.
+            preparation = digest([grant["origin"], grant["reference"], approval.PREPARE])
+            if prior and prior["status"] == "fulfilled" and prior["binding"] == preparation:
+                db.execute("UPDATE jobs SET status='prepared' WHERE scope=?", (item,))
+                prior = db.execute("SELECT binding,status FROM jobs WHERE scope=?", (item,)).fetchone()
+            if prior and prior["status"] == "prepared" and grant["operation"] == "check-fulfillment":
+                require(prior["binding"] == digest([grant["origin"], grant["reference"], approval.PREPARE]))
+                item = digest([item, "check-fulfillment"])
             db.execute("""INSERT OR IGNORE INTO jobs(scope,binding,request,status,changed)
                           VALUES(?,?,?,'pending',?)""", (item, binding, uuid.uuid4().hex, now))
             job = db.execute("SELECT * FROM jobs WHERE scope=?", (item,)).fetchone()
             require(job["binding"] == binding)
             current = (job["status"], job["receipt"])
-            if job["status"] == "fulfilled" or job["retry"] > now:
+            if job["status"] in ("fulfilled", "prepared") or job["retry"] > now:
                 return current, None
             if execute:
                 if job["accepted"]:
@@ -148,6 +160,8 @@ def run(cfg, ledger, request, execute=False):
             accepted = status != "failed" and (execute or status == "fulfilled")
         except Exception:
             status, receipt, accepted = "failed", None, False
+        if status == "fulfilled" and grant["operation"] == approval.PREPARE:
+            status = "prepared"
         ledger.finish(claim, status, receipt, accepted)
         return status, receipt
     except Exception:
@@ -191,7 +205,10 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, KeyError, AttributeError, TypeError, RecursionError):
             return self.answer(400)
         status, receipt = run(self.server.cfg, self.server.ledger, request)
-        self.answer(200, body | {"status": status, "receipt": receipt})
+        # A preparation receipt never discharges a Support obligation.
+        if status == "prepared":
+            status, receipt = "pending", None
+        self.answer(200, request | {"status": status, "receipt": receipt})
 
 
 class Server(ThreadingHTTPServer):

@@ -12,7 +12,7 @@ namespace Administration.Infrastructure;
 public sealed class ProcessorReceipts(IHttpClientFactory clients)
 {
     public const string Account = "account-deletion";
-    public sealed record Result(Guid CaseId, int VerificationRevision, string Status, string? Receipt);
+    public sealed record Result(string Instance, string Processor, Guid CaseId, int VerificationRevision, string Status, string? Receipt);
     private static readonly JsonSerializerOptions Wire = new(JsonSerializerDefaults.Web)
     {
         PropertyNameCaseInsensitive = false, AllowDuplicateProperties = false,
@@ -42,20 +42,24 @@ public sealed class ProcessorReceipts(IHttpClientFactory clients)
         using var request = new HttpRequestMessage(HttpMethod.Post,
             $"{endpoint.Origin}/internal/privacy/v1/{queue.Id}/{id}/status");
         request.Headers.Add("X-Processor-Key", endpoint.Key);
-        request.Content = id == Account
-            ? JsonContent.Create(new { caseId = c.Id, verificationRevision, subject = c.Applicant, c.ReceivedAt })
-            : JsonContent.Create(new { caseId = c.Id, verificationRevision });
+        var body = id == Account
+            ? JsonSerializer.SerializeToUtf8Bytes(new { caseId = c.Id, verificationRevision, subject = c.Applicant, c.ReceivedAt }, Wire)
+            : JsonSerializer.SerializeToUtf8Bytes(new { caseId = c.Id, verificationRevision }, Wire);
+        request.Content = new ByteArrayContent(body);
+        request.Content.Headers.ContentType = new("application/json");
         using var client = clients.CreateClient("support-receipts");
         try
         {
             using var reply = await client.SendAsync(request, ct);
-            if (reply.StatusCode != HttpStatusCode.OK || reply.Content.Headers.ContentType?.MediaType != "application/json")
+            var type = reply.Content.Headers.ContentType;
+            if (reply.StatusCode != HttpStatusCode.OK || type?.MediaType != "application/json" ||
+                type.CharSet is { } charset && !charset.Equals("utf-8", StringComparison.OrdinalIgnoreCase))
                 throw Rejection.Offline();
             var result = await reply.Content.ReadFromJsonAsync<Result>(Wire, ct);
-            if (result == null || result.CaseId != c.Id || result.VerificationRevision != verificationRevision ||
+            if (result == null || result.Processor != id || result.Instance != queue.Id || result.CaseId != c.Id || result.VerificationRevision != verificationRevision ||
                 result.Status is not ("fulfilled" or "pending" or "failed") ||
-                (result.Status == "fulfilled" ? result.Receipt is not { Length: >= 1 and <= 96 } ||
-                    result.Receipt.Any(ch => !char.IsAsciiLetterOrDigit(ch) && ch is not ('-' or '_'))
+                (result.Status == "fulfilled" ? result.Receipt is not { Length: 64 } ||
+                    result.Receipt.Any(ch => !char.IsAsciiHexDigitLower(ch))
                     : result.Receipt != null)) throw Rejection.BadResponse();
             return result;
         }

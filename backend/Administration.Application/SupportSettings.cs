@@ -77,7 +77,8 @@ public sealed class SupportSettings
             Require(q.Receipts.Length <= 13 && q.Receipts.Select(r => r.Processor).Distinct().Count() == q.Receipts.Length);
             foreach (var endpoint in q.Receipts)
                 Require(!Public && q.Specialists.Length > 0 && RegisterHeaderKey(endpoint.Key) &&
-                    (endpoint.Processor == "account-deletion" ? !q.Processors.Contains(endpoint.Processor) :
+                    (endpoint.Processor == "account-deletion" ? !q.Processors.Contains(endpoint.Processor) &&
+                        Review?.InstanceId == q.Id && Review.Origin == endpoint.Origin :
                         q.Processors.Contains(endpoint.Processor)) &&
                     Uri.TryCreate(endpoint.Origin, UriKind.Absolute, out var target) && target.UserInfo.Length == 0 &&
                     target.Scheme == "https" && target.GetLeftPart(UriPartial.Authority) == endpoint.Origin);

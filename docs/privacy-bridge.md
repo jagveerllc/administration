@@ -105,7 +105,8 @@ The signer refuses to overwrite an existing approval. It prints the filename of 
 mapping. The operator attests to the approvals and hold checks. The program verifies the
 signature, scope and five-minute lifetime. Revoke access by removing the mapping. Remove
 expired inputs under the retention policy and keep the independent decision record.
-Renew only after repeating the checks. Changes to the origin, operation or reference for
+Renew only after repeating the checks. Except for the approved preparation to final
+check transition below, changes to the origin, operation or reference for
 an existing assignment fail closed. Stop and reconcile any error with the case owner.
 Never reset the ledger to change the binding.
 
@@ -113,7 +114,7 @@ Never reset the ledger to change the binding.
 
 The gateway accepts authenticated JSON `POST /internal/privacy/v1/north/archive/status`
 with header `X-Processor-Key` and exactly two fields, `caseId` and `verificationRevision`.
-A 200 response echoes both and adds `status` and `receipt`. Only `fulfilled` has a receipt.
+A 200 response echoes both, includes the path values `instance` and `processor` and adds `status` and `receipt`. Only `fulfilled` has a receipt.
 A missing, stale, incorrect or revoked approval returns `failed`. Treat a failed or
 pending result as unresolved. Escalate before applicable deadlines.
 
@@ -158,3 +159,11 @@ evidence for independent resolution. The ledger retains scope and binding hashes
 request IDs, outcomes, receipt fingerprints and retry state. Back it up consistently,
 restrict access, review retention and holds, and reconcile any restored gap against
 vendor receipts before reopening work.
+
+A successful preparation is journaled as `prepared` and returned to Support as
+`pending` without a receipt. After independently verifying actual delivery or another
+approved disposition, replace the preparation approval with a new
+`check-fulfillment` approval for the same instance, case, revision, processor, origin
+and reference. This issues a separate read-only inquiry with its own adapter request
+ID. Require the adapter to certify final disposition independently. A prepared file
+alone cannot satisfy that inquiry.

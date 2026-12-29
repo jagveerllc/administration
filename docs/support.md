@@ -225,7 +225,8 @@ queue with ID `accounts`. The operator must still check backups manually.
    the original verification revision visible to staff. Third-party queries contain only the case
    ID and that revision. Only the dedicated Accounts endpoint receives the authenticated applicant
    subject and original receipt time. Its queue ID matches `ProfileSupport:InstanceId` and its key
-   matches `ProfileSupport:DeletionReceiptKey`. Accounts must confirm both the local deletion and
+   matches `ProfileSupport:DeletionReceiptKey`. The queue ID and origin must also match the private
+   `Support.Review` identity registration. Accounts must confirm both the local deletion and
    issuer cleanup after intake. Other copies still have their own obligations.
 3. Use **Check … receipt** to read the status. `PollReceipts: true` allows the private worker to
    repeat these read-only checks every five minutes. A pending result keeps the step open. A

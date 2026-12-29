@@ -59,6 +59,12 @@ public sealed class ConsoleFactory : WebApplicationFactory<Program>
             if (Public) builder.UseSetting("Support:HistoryOnly:0", "unlisted");
             if (!Public)
             {
+                if (Receipts != null)
+                {
+                    builder.UseSetting("Support:Review:InstanceId", Queue);
+                    builder.UseSetting("Support:Review:Origin", "https://accounts.example.test");
+                    builder.UseSetting("Support:Review:ReviewerKey", Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)));
+                }
                 if (Membership != null)
                 {
                     builder.UseSetting("Support:Review:InstanceId", "directory");

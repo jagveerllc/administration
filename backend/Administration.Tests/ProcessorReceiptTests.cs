@@ -1,3 +1,4 @@
+using Administration.Application;
 using Administration.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using System.Net;
@@ -14,12 +15,15 @@ public sealed class ProcessorReceiptTests
     {
         public string[] Keys { get; set; } = [];
         public string Status { get; set; } = "pending";
+        public bool Swapped { get; set; }
         public bool Wrong { get; set; }
+        public Func<Task>? DuringRead { get; set; }
         public int Calls { get; private set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             Calls++;
+            if (DuringRead != null) await DuringRead();
             var identity = request.RequestUri!.Host == "accounts.example.test";
             var name = identity ? "account-deletion" : "mail";
             Assert.Equal($"/internal/privacy/v1/{instance}/{name}/status", request.RequestUri.AbsolutePath);
@@ -32,11 +36,77 @@ public sealed class ProcessorReceiptTests
             {
                 Content = JsonContent.Create(new
                 {
+                    instance, processor = Swapped ? "account-deletion" : name,
                     caseId = body.GetProperty("caseId").GetGuid(), verificationRevision = Wrong ? 1 : 2,
-                    status = Status, receipt = Status == "fulfilled" ? "proof_123" : null
+                    status = Status, receipt = Status == "fulfilled" ? new string('a', 64) : null
                 })
             };
         }
+    }
+
+    [Fact]
+    public void Source_pins_allow_key_rotation_but_require_the_same_origin()
+    {
+        CaseQueue Route(string host, string secret) => new()
+        {
+            Id = "north", Receipts = [new("mail", "https://" + host, secret)]
+        };
+        var token = ProcessorReceipts.Token(Route("a.example.test", "first"), "mail");
+        Assert.Equal(token, ProcessorReceipts.Token(Route("a.example.test", "rotated"), "mail"));
+        Assert.NotEqual(token, ProcessorReceipts.Token(Route("b.example.test", "first"), "mail"));
+        Assert.NotEqual(token, ProcessorReceipts.Token(new CaseQueue { Id = "north" }, "mail"));
+    }
+
+    [Theory]
+    [InlineData(null, false, "reviewer")]
+    [InlineData("member", true, "reviewer")]
+    [InlineData("member", false, "reader")]
+    [InlineData("reviewer", false, "reviewer")]
+    public async Task No_erasure_check_for_guests_representatives_unassigned_reviewers_or_self_review(
+        string? applicant, bool representative, string subject)
+    {
+        var queue = "scope-" + Guid.NewGuid().ToString("N");
+        using var source = new Source(queue);
+        await using var app = new ConsoleFactory { Queue = queue, UseCases = true, Receipts = source };
+        using var staff = app.Connect(subject);
+        var c = new SupportCase
+        {
+            Instance = queue, Kind = "privacy", Reference = "", Applicant = applicant,
+            Representative = representative, ReceivedAt = DateTime.UtcNow
+        };
+        c.Route(["privacy"], c.ReceivedAt);
+        await using var db = app.Database();
+        db.Add(c);
+        await db.SaveChangesAsync();
+        var result = await staff.PostAsJsonAsync($"/api/cases/{c.Id}/actions",
+            new CaseAction(Guid.NewGuid(), 1, "verify-erasure", "Evidence"));
+        Assert.Equal(HttpStatusCode.NotFound, result.StatusCode);
+        Assert.False(await db.Cases.AnyAsync(x => x.Id == c.Id && x.Verified));
+        Assert.Equal(0, source.Calls);
+    }
+
+    [Fact]
+    public async Task A_hold_during_the_first_read_prevents_the_next_disclosure()
+    {
+        var queue = "hold-" + Guid.NewGuid().ToString("N");
+        using var source = new Source(queue) { Status = "fulfilled" };
+        await using var app = new ConsoleFactory { Queue = queue, UseCases = true, Receipts = source, PollReceipts = true };
+        source.Keys = app.ReceiptKeys;
+        using var staff = app.Connect("reviewer");
+        var c = new SupportCase { Instance = queue, Kind = "privacy", Reference = "", Applicant = "member", ReceivedAt = DateTime.UtcNow };
+        c.Route(["privacy"], c.ReceivedAt);
+        await using var db = app.Database();
+        db.Add(c);
+        await db.SaveChangesAsync();
+        var path = $"/api/cases/{c.Id}/actions";
+        async Task Send(int revision, string action) => (await staff.PostAsJsonAsync(path,
+            new CaseAction(Guid.NewGuid(), revision, action, "Evidence"))).EnsureSuccessStatusCode();
+        await Send(1, "verify-erasure");
+        source.DuringRead = () => Send(2, "hold");
+        await app.Services.GetRequiredService<ReceiptReconciliation>().Run(default);
+        Assert.Equal(1, source.Calls);
+        Assert.True(await db.Cases.AnyAsync(x => x.Id == c.Id && x.Held));
+        Assert.False(await db.Entries.AnyAsync(x => x.CaseId == c.Id && x.Action.StartsWith("confirm/")));
     }
 
     [Fact]
@@ -114,8 +184,11 @@ public sealed class ProcessorReceiptTests
         source.Status = "fulfilled";
         Assert.Equal(HttpStatusCode.BadGateway, (await Send("check/mail")).StatusCode);
         source.Wrong = false;
+        source.Swapped = true;
+        Assert.Equal(HttpStatusCode.BadGateway, (await Send("check/mail")).StatusCode);
+        source.Swapped = false;
         var mail = await Act("check/mail");
-        Assert.Contains("proof_123", mail.Messages.Last().Message);
+        Assert.Contains(new string('a', 64), mail.Messages.Last().Message);
         Assert.DoesNotContain("resolve", mail.Actions);
         Assert.Contains("resolve", (await Act("check/account-deletion")).Actions);
         Assert.Equal("closed", (await Act("resolve")).Status);

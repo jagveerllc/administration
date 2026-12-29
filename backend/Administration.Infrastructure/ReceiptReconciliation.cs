@@ -37,9 +37,13 @@ public sealed class ReceiptReconciliation(IDbContextFactory<OperationsDb> factor
                 c.RedactedAt == null && !c.Appealed, ct);
         if (ticket == null || !settings.Queue(ticket.Instance).PollReceipts) return;
         var queue = settings.Queue(ticket.Instance);
+        var snapshot = ticket.Revision;
         var changed = false;
         foreach (var step in ticket.Outstanding().Where(token => token.Contains(':')).ToArray())
         {
+            // Do not make another inquiry after a hold or any other concurrent change.
+            if (!await db.Cases.AsNoTracking().AnyAsync(c => c.Id == id && c.Revision == snapshot &&
+                !c.Held && c.RedactedAt == null && c.Status != "closed", ct)) return;
             var processor = step.Split(':')[0];
             var action = "failed/" + processor;
             ProcessorReceipts.Result? result = null;
@@ -72,5 +76,6 @@ public sealed class ReceiptReconciliation(IDbContextFactory<OperationsDb> factor
         // A simultaneous hold, staff update or poll wins. Re-evaluate from scratch on the next pass.
         try { await db.SaveChangesAsync(ct); }
         catch (DbUpdateConcurrencyException) { }
+        catch (DbUpdateException e) when (e.InnerException is Npgsql.PostgresException { SqlState: "23505" }) { }
     }
 }

@@ -109,7 +109,7 @@ class ProcessorTests(unittest.TestCase):
         self.assertEqual(self.execute(), ("failed", None))
         code, reply = self.post()
         self.assertEqual(code, 200)
-        self.assertEqual(reply, self.body | {"status": "fulfilled", "receipt": reply["receipt"]})
+        self.assertEqual(reply, self.pair | self.body | {"status": "fulfilled", "receipt": reply["receipt"]})
         self.assertRegex(reply["receipt"], r"^[0-9a-f]{64}$")
         path, headers, body = self.vendor.calls[0]
         self.assertEqual(path, "/internal/privacy-adapter/v1/archive/status")
@@ -135,7 +135,7 @@ class ProcessorTests(unittest.TestCase):
             self.assertEqual(self.post(approval.encode(self.body | extra))[0], 400)
         self.assertEqual(self.post(b'{"caseId":"x","caseId":"y"}')[0], 400)
         wrong = self.body | {"verificationRevision": 8}
-        self.assertEqual(self.post(approval.encode(wrong)), (200, wrong | {"status": "failed", "receipt": None}))
+        self.assertEqual(self.post(approval.encode(wrong)), (200, self.pair | wrong | {"status": "failed", "receipt": None}))
         self.assertFalse(self.vendor.calls)
 
     def test_expired_withdrawn_changed_denied_and_held(self):
@@ -158,6 +158,22 @@ class ProcessorTests(unittest.TestCase):
         self.assertEqual(self.post()[1]["status"], "failed")
         self.assertEqual(len(self.vendor.calls), 1)
 
+    def test_preparation_proof_cannot_certify_delivery(self):
+        path = self.approve(operation=approval.PREPARE, execute=True)
+        prepared, receipt = self.execute()
+        self.assertEqual(prepared, "prepared")
+        self.assertEqual(self.post()[1], self.pair | self.body | {"status": "pending", "receipt": None})
+        path.unlink()
+        path = self.approve(reference=uuid.uuid4().hex)
+        self.assertEqual(self.post()[1]["status"], "failed")
+        path.unlink()
+        self.approve()
+        done = self.post()[1]
+        self.assertEqual(done["status"], "fulfilled")
+        self.assertNotEqual(done["receipt"], receipt)
+        self.assertNotEqual(self.vendor.calls[0][2]["requestId"], self.vendor.calls[1][2]["requestId"])
+        self.assertEqual(self.vendor.calls[1][2]["operation"], "check-fulfillment")
+
     def test_execution_needs_explicit_authority_and_reuses_stable_operation_id(self):
         self.approve(operation=approval.PREPARE, execute=True)
         self.assertEqual(self.post()[1]["status"], "pending")
@@ -176,8 +192,8 @@ class ProcessorTests(unittest.TestCase):
         with patch("gateway.time.time", return_value=now+60):
             self.assertEqual(self.execute(), ("pending", None))
             result = self.post()[1]
-            self.assertEqual(result["status"], "fulfilled")
-            self.assertEqual(self.execute(), ("fulfilled", result["receipt"]))
+            self.assertEqual(result, self.pair | self.body | {"status": "pending", "receipt": None})
+            self.assertEqual(self.execute()[0], "prepared")
         first, retry, inquiry = self.vendor.calls
         self.assertTrue(first[0].endswith("/execute"))
         self.assertEqual(first[1]["Idempotency-Key"], first[2]["requestId"])
@@ -200,7 +216,7 @@ class ProcessorTests(unittest.TestCase):
                     self.approve()
                 self.vendor.override = changed
                 self.vendor.code = 200 if changed else 302
-                self.assertEqual(self.post(), (200, self.body | {"status": "failed", "receipt": None}))
+                self.assertEqual(self.post(), (200, self.pair | self.body | {"status": "failed", "receipt": None}))
         self.assertEqual(len(self.vendor.calls), 9)
         self.body["caseId"] = self.grant["caseId"] = str(uuid.uuid4())
         self.approve()
