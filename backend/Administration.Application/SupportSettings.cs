@@ -32,33 +32,36 @@ public sealed class SupportSettings
         Require(MemberClientId == null || Protocol.Id(MemberClientId) && MemberClientId != registration.ClientId);
         Require(Protocol.Id(MemberAudience) && MemberAudience != registration.Audience);
         var keys = registration.Providers.Select(p => Convert.ToHexString(Convert.FromBase64String(p.SigningKey))).ToHashSet();
+        bool RegisterHeaderKey(string? value)
+        {
+            // Base64 decoding tolerates wrapping, but the original text travels in an HTTP header.
+            Span<byte> bytes = stackalloc byte[64];
+            return !string.IsNullOrEmpty(value) && !value.Any(char.IsWhiteSpace) &&
+                Convert.TryFromBase64String(value, bytes, out var length) && length >= 32 &&
+                keys.Add(Convert.ToHexString(bytes[..length]));
+        }
         Require(RetentionDays is null or >= 90 and <= 3650);
         Require(!Public || DispatchUrl == null && DispatchKey == null && RetentionDays == null);
         if (Review is { } reviewer)
         {
-            var bytes = new byte[64];
             Require(!Public && Protocol.Id(reviewer.InstanceId) &&
                 Uri.TryCreate(reviewer.Origin, UriKind.Absolute, out var origin) && origin.Scheme == "https" &&
                 origin.UserInfo.Length == 0 && reviewer.Origin == origin.GetLeftPart(UriPartial.Authority) &&
-                Convert.TryFromBase64String(reviewer.ReviewerKey, bytes, out var count) &&
-                count >= 32 && keys.Add(Convert.ToHexString(bytes, 0, count)));
+                RegisterHeaderKey(reviewer.ReviewerKey));
         }
         if (Ownership is { } owner)
         {
-            var bytes = new byte[64];
             Require(Public && MemberClientId != null && Protocol.Id(owner.InstanceId) &&
                 Uri.TryCreate(owner.Origin, UriKind.Absolute, out var origin) && origin.Scheme == "https" &&
                 origin.UserInfo.Length == 0 && owner.Origin == origin.GetLeftPart(UriPartial.Authority) &&
-                Convert.TryFromBase64String(owner.OwnerKey, bytes, out var count) &&
-                count >= 32 && keys.Add(Convert.ToHexString(bytes, 0, count)));
+                RegisterHeaderKey(owner.OwnerKey));
         }
-        if (DispatchUrl != null || DispatchKey != null)
+        // Retention waits for successful delivery of every pending notice.
+        if (RetentionDays != null || DispatchUrl != null || DispatchKey != null)
         {
-            var key = new byte[64];
             Require(Uri.TryCreate(DispatchUrl, UriKind.Absolute, out var uri) && uri.Scheme == "https" &&
                 uri.UserInfo.Length == 0 && uri.Query.Length == 0 && uri.Fragment.Length == 0 &&
-                !string.IsNullOrEmpty(DispatchKey) && Convert.TryFromBase64String(DispatchKey, key, out var length) &&
-                length >= 32 && keys.Add(Convert.ToHexString(key, 0, length)));
+                RegisterHeaderKey(DispatchKey));
         }
         var ids = new HashSet<string>();
         Require(HistoryOnly.Length == 0 || Public && MemberClientId != null && HistoryOnly.All(id => Protocol.Id(id) && ids.Add(id)));
@@ -71,11 +74,7 @@ public sealed class SupportSettings
             Require(Public || q.Reviewers.Length > 0 && q.Reviewers.All(v => Protocol.Text(v, 255)) &&
                 q.Custodians.Concat(q.Specialists).All(q.Reviewers.Contains));
             if (q.ServiceKey != null)
-            {
-                var bytes = new byte[64];
-                Require(Convert.TryFromBase64String(q.ServiceKey, bytes, out var len) && len >= 32 &&
-                    keys.Add(Convert.ToHexString(bytes, 0, len)) && q.ItemKinds.All(Protocol.Id));
-            }
+                Require(RegisterHeaderKey(q.ServiceKey) && q.ItemKinds.All(Protocol.Id));
         }
     }
 }
