@@ -17,6 +17,8 @@ resources:
 hardened: false
 # For a separate bootstrap release only. Runs the schema hook without deploying either server.
 migrationOnly: false
+# Pause API operations, case maintenance and receipt processing on both runtime surfaces.
+staged: false
 # Hostnames and TLS certificates are operator-managed. Class names refer to distinct controllers.
 # Supply the exact root asset filenames (including the leading /) for the corresponding built image.
 ingress:

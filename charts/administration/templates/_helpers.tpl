@@ -42,6 +42,10 @@ containers:
     env:
       - name: ADMINISTRATION_SURFACE
         value: {{ if .public }}support{{ else }}operator{{ end }}
+      {{- if and .values.staged (not .migrate) }}
+      - name: ADMINISTRATION_STAGED
+        value: "true"
+      {{- end }}
       - name: ADMINISTRATION_CONFIG
         value: /config/registration.json
     volumeMounts:

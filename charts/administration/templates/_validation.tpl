@@ -2,6 +2,9 @@
 {{- $v := .Values -}}
 {{- $np := $v.networkPolicy -}}
 {{- $routes := $v.ingress -}}
+{{- if and $v.staged (or $v.migrationOnly $routes.operator.enabled $routes.support.enabled $routes.internal.enabled) -}}
+  {{- fail "Staging requires runtime workloads with all chart-managed Ingress routes disabled" -}}
+{{- end -}}
 {{- if and $v.supportSecret (or (eq $v.supportSecret $v.registrationSecret) (eq $v.supportSecret $v.migrationSecret)) -}}
   {{- fail "Support must have its own registration Secret" -}}
 {{- end -}}

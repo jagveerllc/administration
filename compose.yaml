@@ -38,6 +38,9 @@ services:
 
   console:
     <<: *console
+    environment:
+      <<: *runtime
+      ADMINISTRATION_STAGED: "${ADMINISTRATION_STAGED:-false}"
     restart: unless-stopped
     ports: ["127.0.0.1:5290:8080"]
     networks: [operator_storage, private]
@@ -51,6 +54,7 @@ services:
     environment:
       <<: *runtime
       ADMINISTRATION_SURFACE: support
+      ADMINISTRATION_STAGED: "${ADMINISTRATION_STAGED:-false}"
     secrets:
       - source: support
         target: registration

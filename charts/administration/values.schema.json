@@ -10,6 +10,7 @@
     "replicas": { "type": "integer", "minimum": 1 },
     "resources": { "type": "object" },
     "hardened": { "type": "boolean" },
+    "staged": { "type": "boolean" },
     "migrationOnly": { "type": "boolean" },
     "ingress": {
       "type": "object", "additionalProperties": false,

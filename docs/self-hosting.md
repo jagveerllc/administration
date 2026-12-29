@@ -217,7 +217,11 @@ queue permissions, public fallback, service keys, current owner checks and deliv
 
 Keep external routes closed throughout staging. Set the process environment variable
 `ADMINISTRATION_STAGED=true` on **every** operator and public pod before starting either API
-against the restored database. Start the separate migration Job without that setting. The
+against the restored database. For Helm use `staged: true` with all three Ingress routes
+disabled. For local Compose, export the variable before starting the services. Both methods
+keep the migration Job separate from the paused runtime setting. Verify that the **exact**
+image honors this switch on an isolated database before using it with any real records.
+Older images may ignore the variable. The
 staged host serves static assets, GET requests for its browser configuration and the two
 health probes. Check `X-Administration-Staged: true` on readiness for each replica. Other API
 requests return 503, including reads that would record access or create feed cursors. Both

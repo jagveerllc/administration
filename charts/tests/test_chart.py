@@ -44,6 +44,15 @@ class PackagingTests(unittest.TestCase):
         self.assertEqual(5, len(pair))
         self.assertIn('secretName: "public"', pair["Deployment", "ops-support"])
 
+    def test_staging_pauses_both_surfaces_and_keeps_routes_closed(self):
+        routes = {k: {"enabled": False} for k in ("operator", "internal", "support")}
+        docs = self.render({"staged": True, "ingress": routes})
+        for (kind, name), doc in docs.items():
+            self.assertNotEqual("Ingress", kind)
+            self.assertEqual(kind == "Deployment", "ADMINISTRATION_STAGED" in doc)
+        self.render({"staged": True}, failure=True)
+        self.render({"staged": True, "ingress": routes, "migrationOnly": True}, failure=True)
+
     def test_schema_only_and_authenticated_bootstrap(self):
         docs = self.render({"migrationOnly": True})
         self.assertEqual({("Job", "ops-migrate"), ("NetworkPolicy", "ops-migrate")}, set(docs))
@@ -133,11 +142,14 @@ class PackagingTests(unittest.TestCase):
                 self.render(override, failure=True)
 
     def test_compose_keeps_each_process_on_a_separate_network(self):
-        env = dict(os.environ, POSTGRES_PASSWORD="ephemeral")
+        env = dict(os.environ, POSTGRES_PASSWORD="ephemeral", ADMINISTRATION_STAGED="true")
         result = subprocess.check_output(["docker", "compose", "--profile", "support", "config", "--format", "json"],
                                          cwd=ROOT, env=env)
         doc = json.loads(result)
         services = doc["services"]
+        self.assertNotIn("ADMINISTRATION_STAGED", services["migrate"]["environment"])
+        for name in ("console", "support"):
+            self.assertEqual("true", services[name]["environment"]["ADMINISTRATION_STAGED"])
         self.assertNotIn("ports", services["database"])
         self.assertNotIn("ports", services["migrate"])
         self.assertEqual(["migration_storage"], list(services["migrate"]["networks"]))
