@@ -212,3 +212,21 @@ offline Helm and Compose packaging checks.
 
 See [Support deployment and verification](support.md) for the opt-in second service, required
 queue permissions, public fallback, service keys, current owner checks and delivery monitoring.
+
+## Pause both surfaces before activation
+
+Keep external routes closed throughout staging. Set the process environment variable
+`ADMINISTRATION_STAGED=true` on **every** operator and public pod before starting either API
+against the restored database. Start the separate migration Job without that setting. The
+staged host serves static assets, GET requests for its browser configuration and the two
+health probes. Check `X-Administration-Staged: true` on readiness for each replica. Other API
+requests return 503, including reads that would record access or create feed cursors. Both
+maintenance and processor polling are stopped. This cannot pause outside services, older
+replicas, migration commands run separately or notification relays.
+
+Use an isolated rehearsal installation for tests requiring writes. Confirm deadlines and
+contact routes are covered during the freeze. After the owner authorizes writes, replace
+both sets of pods with `ADMINISTRATION_STAGED=false` and verify their readiness and revision
+before reopening traffic. Activation starts background work even while routes are closed.
+After any partial activation reconcile worker effects before reverting. Omitting the setting
+preserves normal startup. Any value except the lower-case strings `true` and `false` fails startup.

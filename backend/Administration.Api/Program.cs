@@ -27,6 +27,16 @@ var settings = builder.Configuration.GetRequiredSection("Administration").Get<Re
 settings.Validate(builder.Environment.IsDevelopment());
 var support = builder.Configuration.GetSection("Support").Get<SupportSettings>(o => o.ErrorOnUnknownConfiguration = true) ?? new();
 support.Validate(settings);
+// A staged installation can verify static assets and readiness before any writer starts.
+// Treat a misspelled switch as an invalid release rather than activating by accident.
+var staged = builder.Configuration["ADMINISTRATION_STAGED"] switch
+{
+    "true" => true,
+    "false" or null => false,
+    _ => throw new InvalidOperationException("ADMINISTRATION_STAGED must be true or false.")
+};
+if (staged && args is ["migrate"])
+    throw new InvalidOperationException("Schema changes require a separate migration process.");
 var surface = Environment.GetEnvironmentVariable("ADMINISTRATION_SURFACE");
 if (surface != null && surface != (support.Public ? "support" : "operator"))
     throw new InvalidOperationException("Registration does not match the selected surface.");
@@ -45,7 +55,7 @@ if (support.Enabled && !support.Public)
     if (support.Queues.Any(q => q.PollReceipts))
     {
         builder.Services.AddSingleton<ReceiptReconciliation>();
-        builder.Services.AddHostedService<ReceiptWorker>();
+        if (!staged) builder.Services.AddHostedService<ReceiptWorker>();
     }
     builder.Services.AddHttpClient("support-receipts", http =>
     {
@@ -61,7 +71,7 @@ if (support.Enabled && !support.Public)
     }).RemoveAllLoggers().ConfigurePrimaryHttpMessageHandler(() =>
         new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, UseProxy = false });
     builder.Services.AddSingleton<CaseMaintenance>();
-    builder.Services.AddHostedService<CaseWorker>();
+    if (!staged) builder.Services.AddHostedService<CaseWorker>();
     builder.Services.AddHttpClient("support-dispatch", http =>
     {
         http.Timeout = TimeSpan.FromSeconds(5);
@@ -184,6 +194,22 @@ if (Directory.Exists(support.Public ? publicRoot : app.Environment.WebRootPath))
         app.UseDefaultFiles();
         app.UseStaticFiles();
     }
+}
+if (staged)
+{
+    app.Use(async (context, next) =>
+    {
+        // Even GET on a feed or case may create a cursor or a read receipt.
+        if (!HttpMethods.IsGet(context.Request.Method) ||
+            context.Request.Path.Value is not ("/health/live" or "/health/ready" or "/api/config" or "/api/support/config"))
+        {
+            context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+            return;
+        }
+        context.Response.Headers["X-Administration-Staged"] = "true";
+        context.Request.Headers.Remove("Authorization");
+        await next(context);
+    });
 }
 app.UseAuthentication();
 app.UseAuthorization();

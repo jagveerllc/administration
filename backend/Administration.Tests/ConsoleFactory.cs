@@ -37,6 +37,7 @@ public sealed class ConsoleFactory : WebApplicationFactory<Program>
         Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))];
     public HttpMessageHandler? Items { get; init; }
     public bool RequireProcessors { get; init; }
+    public string? Staged { get; init; }
     public bool UseCases { get; init; }
     public bool Public { get; init; }
     public string Queue { get; init; } = "north";
@@ -46,6 +47,7 @@ public sealed class ConsoleFactory : WebApplicationFactory<Program>
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
+        if (Staged != null) builder.UseSetting("ADMINISTRATION_STAGED", Staged);
         builder.UseSetting("ConnectionStrings:Administration", _postgres ?? "Host=unused;Database=unused");
         builder.UseSetting("Administration:SourceUrl", "https://source.example.test/v1");
         builder.UseSetting("Administration:Authority", Issuer);
