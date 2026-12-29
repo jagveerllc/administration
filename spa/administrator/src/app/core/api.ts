@@ -1,0 +1,192 @@
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { Injectable, inject } from '@angular/core';
+import { firstValueFrom } from 'rxjs';
+import { privateRequest, Session } from './session';
+
+export interface Instance {
+  id: string;
+  name: string;
+}
+export interface Action {
+  id: string;
+  label: string;
+  description: string;
+  requiresReason: boolean;
+}
+export interface Resource {
+  id: string;
+  label: string;
+  description: string;
+  columns: { key: string; label: string }[];
+  actions: Action[];
+}
+export interface Manifest {
+  version: 1;
+  instanceId: string;
+  manifestSha256: string;
+  resources: Resource[];
+}
+export interface Row {
+  id: string;
+  revision: string;
+  values: Record<string, string>;
+  actions: string[];
+}
+export interface Command {
+  readonly itemId: string;
+  readonly manifestSha256: string;
+  readonly revision: string;
+  readonly reason: string;
+  readonly requestId: string;
+}
+export interface Receipt {
+  requestId: string;
+  status: 'applied';
+  message: string;
+  revision: string;
+}
+
+function text(value: unknown): value is string {
+  return typeof value === 'string' && !!value.trim();
+}
+
+function identifier(value: string): boolean {
+  return text(value) && /^[a-z][a-z0-9-]{0,62}$/.test(value);
+}
+
+function check(ok: boolean): void {
+  if (!ok) throw new Error($localize`The operator API returned an invalid response.`);
+}
+
+function unique<T>(values: T[], key: (item: T) => string): boolean {
+  return Array.isArray(values) && new Set(values.map(key)).size === values.length;
+}
+
+function validResource(resource: Resource): boolean {
+  const { columns, actions } = resource;
+  return (
+    identifier(resource.id) &&
+    text(resource.label) &&
+    typeof resource.description === 'string' &&
+    unique(columns, (c) => c.key) &&
+    columns.length > 0 &&
+    columns.length <= 12 &&
+    columns.every(
+      (c) =>
+        text(c.key) &&
+        !['constructor', 'prototype'].includes(c.key) &&
+        /^[A-Za-z][A-Za-z0-9_-]{0,62}$/.test(c.key) &&
+        text(c.label)
+    ) &&
+    unique(actions, (a) => a.id) &&
+    actions.every(
+      (a) =>
+        identifier(a.id) &&
+        a.id !== 'read' &&
+        text(a.label) &&
+        typeof a.description === 'string' &&
+        typeof a.requiresReason === 'boolean'
+    )
+  );
+}
+
+function opaque(value: string): boolean {
+  return text(value) && /^[A-Za-z0-9_-]{1,128}$/.test(value);
+}
+
+export function cell(row: Row, key: string): string {
+  return Object.hasOwn(row.values, key) ? row.values[key] : '';
+}
+
+@Injectable({ providedIn: 'root' })
+export class OperatorApi {
+  private readonly session = inject(Session);
+  private readonly http = inject(HttpClient);
+
+  async instances(): Promise<Instance[]> {
+    const { items } = await this.request<{ items: Instance[] }>([]);
+    check(unique(items, (x) => x.id) && items.every((x) => identifier(x.id) && text(x.name)));
+    return items;
+  }
+
+  async manifest(instance: string): Promise<Manifest> {
+    const manifest = await this.request<Manifest>([instance, 'manifest']);
+    check(
+      manifest.version === 1 &&
+        manifest.instanceId === instance &&
+        typeof manifest.manifestSha256 === 'string' &&
+        /^[0-9a-f]{64}$/.test(manifest.manifestSha256) &&
+        unique(manifest.resources, (r) => r.id) &&
+        manifest.resources.every(validResource)
+    );
+    return manifest;
+  }
+
+  async page(instance: string, resource: string, query: string, cursor?: string) {
+    const params: Record<string, string> = {};
+    if (query.trim()) params['q'] = query.trim();
+    if (cursor) params['cursor'] = cursor;
+    check(query.trim().length <= 100 && (!cursor || cursor.length <= 512));
+    const page = await this.request<{ items: Row[]; nextCursor: string | null }>(
+      [instance, 'resources', resource],
+      params
+    );
+    const { items, nextCursor } = page;
+    check(
+      unique(items, (x) => x.id) &&
+        items.every(
+          (x) =>
+            opaque(x.id) &&
+            opaque(x.revision) &&
+            x.values &&
+            typeof x.values === 'object' &&
+            !Array.isArray(x.values) &&
+            Object.values(x.values).every((v) => typeof v === 'string') &&
+            Array.isArray(x.actions) &&
+            x.actions.every(identifier)
+        ) &&
+        (nextCursor === null ||
+          (text(nextCursor) && nextCursor.length <= 512 && cursor !== nextCursor))
+    );
+    return page;
+  }
+
+  async apply(instance: string, resource: string, action: string, body: Command): Promise<Receipt> {
+    const receipt = await this.request<Receipt>(
+      [instance, 'resources', resource, 'actions', action],
+      {},
+      body
+    );
+    check(
+      receipt.requestId === body.requestId &&
+        receipt.status === 'applied' &&
+        typeof receipt.message === 'string' &&
+        opaque(receipt.revision)
+    );
+    return receipt;
+  }
+
+  // The bearer token can only reach these same-origin, non-redirecting endpoints.
+  // Item IDs, revisions and search terms never become path components.
+  private async request<T>(
+    segments: string[],
+    params: Record<string, string> = {},
+    body?: Command
+  ): Promise<T> {
+    check(segments.every(identifier));
+    const url = ['/api/instances', ...segments].join('/');
+    try {
+      return await firstValueFrom(
+        this.http.request<T>(body ? 'POST' : 'GET', url, {
+          ...privateRequest,
+          params,
+          body,
+          headers: { Authorization: 'Bearer ' + this.session.access() },
+        })
+      );
+    } catch (failure) {
+      if (failure instanceof HttpErrorResponse && failure.status === 401) this.session.expire();
+      throw failure;
+    }
+  }
+}

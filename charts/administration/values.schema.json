@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "image": { "type": "string", "pattern": "^[^\\s]+$" },
+    "registrationSecret": { "type": "string", "minLength": 1 },
+    "migrationSecret": { "type": "string" },
+    "replicas": { "type": "integer", "minimum": 1 },
+    "resources": { "type": "object" }
+  },
+  "required": ["image", "registrationSecret", "replicas"]
+}

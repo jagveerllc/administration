@@ -1,0 +1,1 @@
+{"version":1,"instanceId":"north","resources":[{"id":"bulletins","label":"Bulletins","description":"Public notices","columns":[{"key":"heading","label":"Heading"}],"actions":[{"id":"pin","label":"Pin","description":"Show first","requiresReason":true}]}]}

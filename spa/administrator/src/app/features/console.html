@@ -1,0 +1,233 @@
+<div class="grid gap-6 lg:grid-cols-[15rem_minmax(0,1fr)] lg:gap-10">
+  @if (instance(); as active) {
+    <aside class="min-w-0 lg:min-h-96 lg:border-r lg:border-line lg:pr-6">
+      <label class="label" for="instance" i18n>Instance</label>
+      <select class="select" id="instance" #picker (change)="choose(picker.value)">
+        @for (entry of instances(); track entry.id) {
+          <option [value]="entry.id" [selected]="active.id === entry.id">{{ entry.name }}</option>
+        }
+      </select>
+      @if (resources().length) {
+        <nav class="mt-5 border-t border-line pt-4 lg:mt-6 lg:pt-6" aria-labelledby="resources">
+          <h2 class="eyebrow mb-2" id="resources" i18n>Resources</h2>
+          <div class="flex flex-wrap gap-1 lg:flex-col">
+            @for (item of resources(); track item.id) {
+              <button
+                type="button"
+                class="provider-text flex max-w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium text-fg-2 hover:bg-surface-2 aria-pressed:bg-accent-soft aria-pressed:text-accent-fg"
+                [attr.aria-pressed]="item.id === resource()?.id"
+                (click)="open(item)"
+              >
+                <svg
+                  aria-hidden="true"
+                  class="size-4 shrink-0"
+                  viewBox="0 0 20 20"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                >
+                  <rect x="2.5" y="3" width="15" height="14" rx="2" />
+                  <path d="M3 8h14M3 12.5h14M8 8v9" />
+                </svg>
+                <bdi>{{ item.label }}</bdi>
+              </button>
+            }
+          </div>
+        </nav>
+      }
+    </aside>
+  }
+  <section class="min-w-0" [class.lg:col-span-2]="!instance()">
+    @if (loading()) {
+      <p class="empty-state gap-3 text-sm text-fg-2" role="status">
+        <span class="spinner"></span><span i18n>Loading resources…</span>
+      </p>
+    } @else if (issue()) {
+      <app-load-error
+        message="Could not load the console"
+        i18n-message
+        [detail]="issue()"
+        (retry)="instance() ? choose(instance()!.id) : connect()"
+      />
+    } @else if (!instance()) {
+      <div class="empty-state card">
+        <h1 class="empty-title" i18n>No instances assigned</h1>
+        <p class="empty-text" i18n>
+          Ask the installation owner for operator access, then refresh your assignments.
+        </p>
+        <button type="button" class="btn btn-secondary mt-5" (click)="connect()" i18n>
+          Refresh assignments
+        </button>
+      </div>
+    } @else if (resource(); as current) {
+      <div class="mb-6 flex items-start justify-between gap-3">
+        <div class="min-w-0">
+          <h1 class="page-title provider-text" dir="auto">{{ current.label }}</h1>
+          @if (current.description) {
+            <p class="page-subtitle provider-text max-w-prose" dir="auto">
+              {{ current.description }}
+            </p>
+          }
+        </div>
+        <button
+          type="button"
+          class="btn btn-secondary"
+          (click)="records.load()"
+          [disabled]="records.loading()"
+          aria-label="Refresh records"
+          i18n-aria-label
+        >
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 20 20"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M17 8a7.2 7.2 0 1 0-.55 5.4M17 3.5V8h-4.5" /></svg
+          ><span class="hidden sm:inline" i18n>Refresh</span>
+        </button>
+      </div>
+      <form class="mb-4 flex gap-2" role="search" (ngSubmit)="search(term())" autocomplete="off">
+        <label for="search" class="sr-only" i18n>Search records</label>
+        <div class="relative min-w-0 flex-1">
+          <svg
+            aria-hidden="true"
+            class="absolute top-2.5 left-3 size-4 text-fg-3"
+            viewBox="0 0 20 20"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.75"
+            stroke-linecap="round"
+          >
+            <circle cx="8.5" cy="8.5" r="6" />
+            <path d="m13 13 4.5 4.5" />
+          </svg>
+          <input
+            id="search"
+            class="input pl-9"
+            type="search"
+            name="q"
+            maxlength="100"
+            [(ngModel)]="term"
+            placeholder="Search records"
+            i18n-placeholder
+            spellcheck="false"
+          />
+        </div>
+        <button type="submit" class="btn btn-primary" i18n>Search</button>
+      </form>
+      @if (query()) {
+        <button type="button" class="btn btn-secondary btn-sm mb-4 max-w-full" (click)="search('')">
+          <span class="truncate" i18n
+            >Clear search for “<bdi>{{ query() }}</bdi
+            >”</span
+          >
+          <span aria-hidden="true">×</span>
+        </button>
+      }
+      @if (records.loading()) {
+        <p class="empty-state gap-3 text-sm text-fg-2" role="status">
+          <span class="spinner"></span><span i18n>Loading records…</span>
+        </p>
+      } @else if (records.error()) {
+        <app-load-error
+          message="Could not load records"
+          i18n-message
+          [detail]="records.error()"
+          (retry)="records.load()"
+        />
+      } @else if (records.items().length || records.cursor()) {
+        <div class="card-flush">
+          <table class="data-table table-fixed">
+            <caption class="sr-only" i18n>
+              Records in
+              {{
+                current.label
+              }}
+            </caption>
+            <thead class="bg-surface-2">
+              <tr>
+                @for (column of columns(); track column.key; let i = $index) {
+                  <th
+                    scope="col"
+                    [class]="
+                      i === 0 ? '' : i === 1 ? 'hidden sm:table-cell' : 'hidden md:table-cell'
+                    "
+                  >
+                    <div class="truncate" dir="auto">{{ column.label }}</div>
+                  </th>
+                }
+                <th scope="col" class="w-24"><span class="sr-only" i18n>Review</span></th>
+              </tr>
+            </thead>
+            <tbody #rows>
+              @for (row of records.items(); track row.id) {
+                <tr class="hover:bg-surface-2 focus-within:bg-surface-2">
+                  @for (column of columns(); track column.key; let i = $index) {
+                    <td
+                      [class]="
+                        i === 0
+                          ? 'font-medium'
+                          : i === 1
+                            ? 'hidden sm:table-cell text-fg-2'
+                            : 'hidden md:table-cell text-fg-2'
+                      "
+                    >
+                      <div class="provider-text line-clamp-2" dir="auto">
+                        {{ cell(row, column.key) || '—' }}
+                      </div>
+                      @if (i === 0 && cell(row, column.key) !== row.id) {
+                        <div class="mt-1 truncate font-mono text-xs text-fg-3">{{ row.id }}</div>
+                      }
+                    </td>
+                  }
+                  <td class="text-right">
+                    <button
+                      type="button"
+                      class="btn btn-secondary btn-sm"
+                      (click)="selected.set(row)"
+                      i18n
+                    >
+                      Review<span class="sr-only"> record {{ row.id }}</span>
+                    </button>
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+        <app-load-more [list]="records" [within]="rows" />
+      } @else {
+        <div class="empty-state card" role="status">
+          @if (query()) {
+            <h2 class="empty-title" i18n>No matching records</h2>
+            <p class="empty-text" i18n>Try another search or clear the current one.</p>
+          } @else {
+            <h2 class="empty-title" i18n>No records to review</h2>
+            <p class="empty-text" i18n>Refresh to check for new records.</p>
+          }
+        </div>
+      }
+      @if (selected(); as row) {
+        <app-review
+          [instance]="instance()!"
+          [resource]="current"
+          [manifestSha256]="manifestSha256()"
+          [row]="row"
+          (closed)="selected.set(null)"
+          (changed)="records.load()"
+          (stale)="choose(instance()!.id)"
+        />
+      }
+    } @else {
+      <div class="empty-state card">
+        <h1 class="empty-title" i18n>No resources available</h1>
+        <p class="empty-text" i18n>This instance has no resources for your role.</p>
+      </div>
+    }
+  </section>
+</div>

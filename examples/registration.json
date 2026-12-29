@@ -1,0 +1,21 @@
+{
+  "Administration": {
+    "Authority": "https://identity.example.org/realms/installation",
+    "ClientId": "administrator",
+    "Audience": "administration-api",
+    "RequiredAcr": "2",
+    "SourceUrl": "https://source.example.org/administration/deployed-revision",
+    "Providers": [
+      {
+        "Id": "north",
+        "Name": "North bulletin board",
+        "Origin": "https://north.internal.example.org",
+        "SigningKey": "REPLACE_WITH_BASE64_RANDOM_BYTES",
+        "ManifestSha256": "9a6e1613a6ef83793a7a482f22ad56708925749b95fad97ab2ee52f43615c904",
+        "Grants": [
+          { "Subject": "replace-with-operator-subject", "Permissions": ["bulletins.read", "bulletins.pin"] }
+        ]
+      }
+    ]
+  }
+}

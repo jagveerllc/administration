@@ -1,0 +1,156 @@
+using System.Security.Claims;
+using System.Threading.RateLimiting;
+using Administration.Application;
+using Administration.Domain;
+using Administration.Infrastructure;
+using FluentValidation;
+using MediatR;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.IdentityModel.Tokens;
+
+if (args is ["inspect", var instanceId, var filePath])
+{
+    Environment.ExitCode = await ManifestReader.Inspect(instanceId, filePath);
+    return;
+}
+
+var builder = WebApplication.CreateBuilder(args);
+if (Environment.GetEnvironmentVariable("ADMINISTRATION_CONFIG") is { Length: > 0 } file)
+{
+    // Mounted secrets are mandatory when configured. Restart all replicas after a grant or key change.
+    builder.Configuration.AddJsonFile(file, optional: false, reloadOnChange: false).AddEnvironmentVariables();
+}
+var settings = builder.Configuration.GetRequiredSection("Administration").Get<Registration>(o => o.ErrorOnUnknownConfiguration = true)
+    ?? throw new InvalidOperationException("Administration configuration is required.");
+settings.Validate(builder.Environment.IsDevelopment());
+var connection = builder.Configuration.GetConnectionString("Administration");
+if (string.IsNullOrWhiteSpace(connection)) throw new InvalidOperationException("ConnectionStrings:Administration is required.");
+
+builder.Services.AddSingleton(settings);
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddDbContextFactory<OperationsDb>(o => o.UseNpgsql(connection));
+builder.Services.AddScoped<IJournal, Journal>();
+builder.Services.AddScoped<IProviderClient, ProviderClient>();
+builder.Services.AddSingleton<IValidator<Change>, ChangeValidator>();
+builder.Services.AddMediatR(cfg => cfg.RegisterServicesFromAssemblyContaining<Operations>());
+builder.Services.AddHttpClient(ProviderClient.ClientName, client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(10);
+    client.MaxResponseContentBufferSize = ManifestReader.ByteLimit;
+}).RemoveAllLoggers().ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+{
+    AllowAutoRedirect = false, UseCookies = false, UseProxy = false, ConnectTimeout = TimeSpan.FromSeconds(4),
+    MaxConnectionsPerServer = 16, PooledConnectionLifetime = TimeSpan.FromMinutes(3)
+});
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(o =>
+{
+    o.Authority = settings.Authority;
+    o.MapInboundClaims = false;
+    o.RequireHttpsMetadata = !builder.Environment.IsDevelopment();
+    o.IncludeErrorDetails = false;
+    o.Events = new JwtBearerEvents
+    {
+        OnTokenValidated = context =>
+        {
+            // Metadata can contribute additional issuers. Only this installation's exact issuer is trusted.
+            if (context.SecurityToken.Issuer != settings.Authority ||
+                context.Principal?.FindFirstValue("typ") is "ID" or "Refresh" or "Offline")
+                context.Fail("An operator access token is required.");
+            return Task.CompletedTask;
+        }
+    };
+    o.TokenValidationParameters = new TokenValidationParameters
+    {
+        ValidateIssuer = true, ValidIssuer = settings.Authority, ValidateAudience = true, ValidAudience = settings.Audience,
+        IgnoreTrailingSlashWhenValidatingAudience = false,
+        ValidateLifetime = true, RequireSignedTokens = true, ValidateIssuerSigningKey = true,
+        ClockSkew = TimeSpan.FromSeconds(15), ValidAlgorithms = [SecurityAlgorithms.RsaSha256]
+    };
+});
+builder.Services.AddAuthorizationBuilder().AddPolicy("operator", p => p.RequireAuthenticatedUser()
+    .RequireClaim("azp", settings.ClientId)
+    .RequireClaim("acr", settings.RequiredAcr)
+    .RequireAssertion(c => c.User.FindFirstValue("sub") is { Length: > 0 and <= 255 } subject &&
+        settings.Providers.Any(provider => provider.Access(subject) != null)));
+builder.Services.AddRateLimiter(o =>
+{
+    o.RejectionStatusCode = 429;
+    o.AddPolicy("operator", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.User.FindFirstValue("sub") ?? "anonymous",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 120, Window = TimeSpan.FromMinutes(1) }));
+});
+builder.WebHost.ConfigureKestrel(o => o.Limits.MaxRequestBodySize = 8192);
+builder.Services.ConfigureHttpJsonOptions(o =>
+{
+    o.SerializerOptions.AllowDuplicateProperties = false;
+    o.SerializerOptions.UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow;
+    o.SerializerOptions.MaxDepth = 8;
+});
+var issuerOrigin = new Uri(settings.Authority).GetLeftPart(UriPartial.Authority);
+var app = builder.Build();
+if (args is ["migrate"])
+{
+    await using var scope = app.Services.CreateAsyncScope();
+    await scope.ServiceProvider.GetRequiredService<OperationsDb>().Database.MigrateAsync();
+    return;
+}
+app.Use(async (context, next) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    context.Response.Headers.XContentTypeOptions = "nosniff";
+    context.Response.Headers["Referrer-Policy"] = "no-referrer";
+    context.Response.Headers.XFrameOptions = "DENY";
+    context.Response.Headers.ContentSecurityPolicy =
+        "default-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'none'; " +
+        "style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; font-src 'self'; " +
+        $"connect-src 'self' {issuerOrigin}";
+    try { await next(); }
+    catch (Rejection e) when (!context.Response.HasStarted)
+    {
+        await Results.Problem(statusCode: e.Status, type: e.Code, detail: e.Message,
+            extensions: new Dictionary<string, object?> { ["code"] = e.Code }).ExecuteAsync(context);
+    }
+});
+if (Directory.Exists(app.Environment.WebRootPath))
+{
+    app.UseDefaultFiles();
+    app.UseStaticFiles();
+}
+app.UseAuthentication();
+app.UseAuthorization();
+app.UseRateLimiter();
+app.MapGet("/health/live", () => Results.Ok());
+app.MapGet("/health/ready", async (OperationsDb db, CancellationToken ct) =>
+{
+    try
+    {
+        _ = await db.Commands.AnyAsync(ct);
+        _ = await db.Reads.AnyAsync(ct);
+        return Results.Ok();
+    }
+    catch (System.Data.Common.DbException) { return Results.StatusCode(503); }
+});
+app.MapGet("/api/config", () => new { settings.Authority, settings.ClientId, settings.RequiredAcr, settings.SourceUrl, settings.SupportUrl });
+var api = app.MapGroup("/api/instances").RequireAuthorization("operator").RequireRateLimiting("operator");
+api.MapGet("", async (ClaimsPrincipal user, ISender sender, CancellationToken ct) =>
+    new { Items = await sender.Send(new Instances(Operator(user)), ct) });
+api.MapGet("/{instance}/manifest", (string instance, ClaimsPrincipal user, ISender sender, CancellationToken ct) =>
+    sender.Send(new Discover(Operator(user), instance), ct));
+api.MapGet("/{instance}/resources/{resource}", (string instance, string resource, string? q, string? cursor,
+    ClaimsPrincipal user, ISender sender, CancellationToken ct) =>
+    sender.Send(new Search(Operator(user), instance, resource, q, cursor), ct));
+api.MapPost("/{instance}/resources/{resource}/actions/{action}", (string instance, string resource, string action,
+    [FromBody] ReviewedChange change, ClaimsPrincipal user, ISender sender, CancellationToken ct) =>
+    sender.Send(new Execute(Operator(user), instance, resource, action, change), ct));
+await app.RunAsync();
+
+static Actor Operator(ClaimsPrincipal principal)
+{
+    var authenticated = long.TryParse(principal.FindFirstValue("auth_time"), out var time) &&
+        time is > 0 and <= 253402300799 ? DateTimeOffset.FromUnixTimeSeconds(time) : (DateTimeOffset?)null;
+    return new Actor(principal.FindFirstValue("sub")!, authenticated);
+}
+
+public partial class Program;

@@ -1,0 +1,57 @@
+name: Verify Administration
+on: pull_request
+permissions:
+  contents: read
+concurrency:
+  group: administration-${{ github.event.number }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+        env:
+          POSTGRES_PASSWORD: ephemeral
+          POSTGRES_DB: operations
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d operations"
+          --health-interval 5s --health-timeout 3s --health-retries 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - name: Check example provider and identity template
+        run: |
+          node --test examples/bulletin.test.mjs
+          python3 -B -m unittest discover -s identity
+      - name: Test API on PostgreSQL
+        env:
+          ADMINISTRATION_TEST_POSTGRES: Host=127.0.0.1;Database=operations;Username=postgres;Password=ephemeral
+        run: |
+          dotnet restore backend/Administration.slnx --locked-mode
+          dotnet test backend/Administration.slnx --no-restore -c Release
+          node --test examples/installation.test.mjs
+          dotnet backend/Administration.Api/bin/Release/net10.0/Administration.Api.dll inspect north examples/manifest.json
+      - name: Check operator interface
+        working-directory: spa/administrator
+        run: |
+          npm ci --no-audit --no-fund
+          npm run format:check
+          npm run lint
+          npm run typecheck
+          npm test -- --watch=false
+          npm run build
+      - name: Check self-host packaging
+        run: |
+          POSTGRES_PASSWORD=ephemeral docker compose config -q
+          helm lint --strict charts/administration --set image=administration:test
+          docker build --build-arg REVISION="$GITHUB_SHA" --tag administration:test .
+          docker run --rm -v "$PWD/examples:/examples:ro" administration:test inspect north /examples/manifest.json

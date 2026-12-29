@@ -1,0 +1,79 @@
+# Register a provider
+
+A provider publishes a small JSON manifest and implements the related private HTTP operations.
+The console renders a list, search, pagination and confirmation for each permitted action.
+Use a new protocol revision for a different interaction. Never return scripts, remote templates or
+arbitrary action URLs. See the [v1 schema and exchange examples](https://github.com/jagveerllc/packages/blob/main/docs/administration.md)
+and the [local bulletin example](../examples/README.md).
+
+## Review the version that will execute
+
+Obtain the actual UTF-8 manifest bytes from a trusted build or directly from the private provider.
+Read its labels, actions, eligibility rules and data exposure. Use the offline command from the
+repository root to validate it and identify the available permission names.
+
+```sh
+dotnet build backend/Administration.slnx
+dotnet backend/Administration.Api/bin/Debug/net10.0/Administration.Api.dll inspect north examples/manifest.json
+```
+
+The digest covers the exact bytes, including whitespace and trailing newlines. The command contacts
+no external service and makes no approval decision. Pin the digest and the permanent instance ID
+together in the backend registration. Give operators only the necessary subset of permissions.
+The API repeats discovery before listing and executing. An unexpected digest disables that instance.
+A changed approval requires refreshing the browser's review. Remove a grant or instance by updating
+the registration, rolling all replicas and checking that the old operator can no longer act.
+
+## Implement the endpoints
+
+Serve the following paths under `/internal/administration/v1/` on a private HTTPS origin. Do not
+follow or return redirects. Successful calls return 200 and `application/json`. Keep responses
+within 512 KiB. Prefer a small page and opaque cursor. The caller caps requests at ten seconds.
+
+| Method and relative path | Signed capability | Result |
+| --- | --- | --- |
+| `GET manifest` | `manifest` | A v1 manifest for this instance |
+| `GET resources/{resource}?q=…&cursor=…` | `{resource}.read` | Items, revision tokens, available actions and nullable `nextCursor` |
+| `POST resources/{resource}/actions/{action}` | `{resource}.{action}` | An applied receipt with the request ID and resulting revision |
+
+The backend sends a new HS256 bearer for each request. Verify the signature against this instance's
+own key. Require issuer and authorized party `administration`, audience `administration:<instance-id>`,
+exact `instance`, the delegated operator in `sub`, the matched `capability`, a unique `jti` and
+valid `iat`, `nbf`, `exp` with lifetime at most 45 seconds. Authenticate the service separately
+from any customer token. Reject browser credentials. Recheck operator admission and deletion at
+the service, including for retries.
+
+For reads and changes require `manifest_sha256` equal to the lowercase SHA-256 hex digest of
+the served manifest. For writes, also require `body_sha256` for the exact JSON request bytes
+and `request_id` matching the body's UUID. Validate before acting. The browser includes a reviewed
+`manifestSha256` in its request to the console. Only the following fields go to the provider.
+
+```json
+{
+  "itemId": "42",
+  "revision": "v1",
+  "reason": "Scheduled meeting notice",
+  "requestId": "79018cf1-f962-4065-a004-87b659557ea1"
+}
+```
+
+Restrict query length to 100 and cursor length to 512 characters. Use at most 100 distinct items per page.
+Every item supplies one text value per declared column and currently allowed actions. Keep item IDs
+and revisions within 128 ASCII letters, digits, underscores and hyphens. Require a reason for changes
+where the manifest declares it and limit reasons to 500 characters.
+
+## Make retries safe
+
+The provider must serialize changes for the same UUID across replicas. Under that lock, authenticate
+and authorize the operator, compare the full original intent and replay an identical committed receipt
+**before checking** a revision that the first call may already have changed. Reject altered reuse.
+For a new request, check eligibility, revision and permissions inside the transaction that persists
+the action and its receipt. Concurrent identical retries can arrive while an outcome is unknown.
+
+```json
+{"requestId":"79018cf1-f962-4065-a004-87b659557ea1","status":"applied","message":"Pinned.","revision":"v2"}
+```
+
+Reserve 400, 403, 404 and 409 for definitive invalid, forbidden, unavailable or conflicting requests.
+A timeout or ambiguous failure remains unresolved until the same request can be retried or reconciled.
+Suppress credentials, search terms, private data and reasons in logs.

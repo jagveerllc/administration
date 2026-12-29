@@ -1,0 +1,37 @@
+@import 'tailwindcss';
+@import '@jagveerllc/design/tailwind.css';
+@import '@jagveerllc/design/instance.css';
+@source '../node_modules/@jagveerllc/platform/fesm2022/*.mjs';
+
+:root {
+  --accent: var(--color-fg);
+  --accent-hover: color-mix(in srgb, var(--color-fg) 88%, var(--color-canvas));
+  --on-accent: var(--color-canvas);
+  --accent-fg: color-mix(in oklab, var(--color-data-3) 60%, var(--color-fg));
+}
+:root[data-theme='light'] {
+  --accent-fg: color-mix(in oklab, var(--color-data-3) 54%, var(--color-fg));
+}
+
+/* The console accepts text from different providers. Isolate each label's direction
+   so that it cannot affect a neighboring identifier or action. */
+.provider-text {
+  unicode-bidi: isolate;
+  overflow-wrap: anywhere;
+}
+.gate {
+  background:
+    radial-gradient(ellipse 36rem 24rem at 50% 40%, var(--color-accent-soft), transparent),
+    linear-gradient(
+        to right,
+        color-mix(in srgb, var(--color-line) 24%, transparent) 1px,
+        transparent 1px
+      )
+      center / 3rem 3rem,
+    linear-gradient(
+        to bottom,
+        color-mix(in srgb, var(--color-line) 24%, transparent) 1px,
+        transparent 1px
+      )
+      center / 3rem 3rem;
+}

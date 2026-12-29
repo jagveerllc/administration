@@ -1,0 +1,7 @@
+<Solution>
+  <Project Path="Administration.Domain/Administration.Domain.csproj" />
+  <Project Path="Administration.Application/Administration.Application.csproj" />
+  <Project Path="Administration.Infrastructure/Administration.Infrastructure.csproj" />
+  <Project Path="Administration.Api/Administration.Api.csproj" />
+  <Project Path="Administration.Tests/Administration.Tests.csproj" />
+</Solution>

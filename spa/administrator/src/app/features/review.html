@@ -1,0 +1,184 @@
+<app-dialog
+  [heading]="heading()"
+  [busy]="busy() || session.busy()"
+  (closed)="close()"
+  panelClass="max-w-xl"
+>
+  <div class="dialog-body space-y-5">
+    <div class="provider-text focus:outline-none" #step tabindex="-1">
+      <p class="text-xs font-medium text-fg-2">
+        <bdi>{{ instance().name }}</bdi> / <bdi>{{ resource().label }}</bdi>
+      </p>
+      <h3 class="section-title mt-1 line-clamp-2" dir="auto">
+        {{ cell(row(), resource().columns[0].key) || row().id }}
+      </h3>
+      <p class="hint font-mono" i18n>
+        ID {{ row().id }} · Revision {{ receipt()?.revision || row().revision }}
+      </p>
+    </div>
+    @if (receipt(); as result) {
+      <div class="notice notice-success provider-text block" role="status">
+        <p class="font-medium" dir="auto">{{ action()?.label }}</p>
+        <p class="provider-text mt-1 whitespace-pre-wrap" dir="auto">{{ result.message }}</p>
+      </div>
+      <app-copy-field label="Request ID" i18n-label [text]="result.requestId" />
+    } @else if (action(); as pending) {
+      <div
+        class="provider-text rounded-lg border border-accent-line bg-accent-soft px-4 py-3 text-sm"
+      >
+        <p class="font-semibold" dir="auto">{{ pending.label }}</p>
+        @if (pending.description) {
+          <p class="mt-1 text-fg-2" dir="auto">{{ pending.description }}</p>
+        }
+      </div>
+      <div>
+        <label class="label" for="reason">
+          @if (pending.requiresReason) {
+            <span i18n>Reason (required)</span>
+          } @else {
+            <span i18n>Reason (optional)</span>
+          }
+        </label>
+        <textarea
+          id="reason"
+          class="textarea"
+          rows="3"
+          maxlength="500"
+          [required]="pending.requiresReason"
+          [readOnly]="!!command()"
+          [(ngModel)]="reason"
+          aria-describedby="reason-hint"
+          autocomplete="off"
+          spellcheck="false"
+        ></textarea>
+        <p id="reason-hint" class="hint" i18n>
+          The reason goes into the audit record. Avoid private details. {{ reason().length }}/500
+        </p>
+      </div>
+      @if (failure()) {
+        <div class="notice notice-warning block" role="alert">
+          <p class="provider-text">{{ issue() }}</p>
+          @switch (failure()) {
+            @case ('uncertain') {
+              <p class="mt-2" i18n>
+                The outcome is unknown. Retry here with the same request ID. If you close this
+                window, check the record before making another change.
+              </p>
+            }
+            @case ('sign-in') {
+              <p class="mt-2" i18n>
+                After signing in, find this record again and review the change. It won’t be sent
+                automatically.
+              </p>
+            }
+            @case ('stale') {
+              <p class="mt-2" i18n>
+                This service’s actions changed. Reload the service, then review the record again.
+              </p>
+            }
+            @case ('rejected') {
+              <p class="mt-2" i18n>
+                Reload the records to review the latest version and available actions.
+              </p>
+            }
+          }
+        </div>
+        <app-copy-field label="Request ID" i18n-label [text]="command()!.requestId" />
+      }
+    } @else {
+      <dl class="divide-y divide-line border-y border-line text-sm">
+        @for (column of resource().columns; track column.key) {
+          <div class="provider-text grid gap-1 py-3 sm:grid-cols-[9rem_minmax(0,1fr)] sm:gap-4">
+            <dt class="font-medium text-fg-2" dir="auto">{{ column.label }}</dt>
+            <dd class="whitespace-pre-wrap" dir="auto">{{ cell(row(), column.key) || '—' }}</dd>
+          </div>
+        }
+      </dl>
+      @if (actions().length) {
+        <h3 class="eyebrow" i18n>Available actions</h3>
+        <div class="grid gap-2">
+          @for (item of actions(); track item.id) {
+            <button
+              type="button"
+              class="provider-text flex min-w-0 items-center justify-between gap-3 rounded-lg border border-line p-3 text-left text-sm hover:border-accent-line hover:bg-accent-soft"
+              (click)="choose(item)"
+            >
+              <span>
+                <bdi class="block font-medium">{{ item.label }}</bdi>
+                @if (item.description) {
+                  <bdi class="mt-1 block text-fg-2">{{ item.description }}</bdi>
+                }
+              </span>
+              <svg
+                aria-hidden="true"
+                class="size-4 shrink-0"
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.7"
+                stroke-linejoin="round"
+                stroke-linecap="round"
+              >
+                <path d="m7 4 6 6-6 6" />
+              </svg>
+            </button>
+          }
+        </div>
+      } @else {
+        <p class="text-sm text-fg-2" i18n>No actions are available for this record.</p>
+      }
+    }
+  </div>
+  <div class="dialog-footer">
+    @if (receipt()) {
+      <button type="button" class="btn btn-primary" (click)="close()" i18n>Done</button>
+    } @else if (failure() === 'sign-in') {
+      <button
+        type="button"
+        class="btn btn-secondary"
+        [disabled]="session.busy()"
+        (click)="close()"
+        i18n
+      >
+        Cancel
+      </button>
+      <button
+        type="button"
+        class="btn btn-primary"
+        [disabled]="session.busy()"
+        (click)="session.login()"
+        i18n
+      >
+        Sign in again
+      </button>
+    } @else if (failure() === 'stale') {
+      <button type="button" class="btn btn-primary" (click)="close()" i18n>Reload service</button>
+    } @else if (failure() === 'rejected') {
+      <button type="button" class="btn btn-primary" (click)="close()" i18n>Reload records</button>
+    } @else if (action(); as pending) {
+      @if (command()) {
+        <button type="button" class="btn btn-secondary" [disabled]="busy()" (click)="close()" i18n>
+          Close
+        </button>
+      } @else {
+        <button type="button" class="btn btn-secondary" (click)="choose(null)" i18n>Back</button>
+      }
+      <button
+        type="button"
+        class="btn btn-primary"
+        [disabled]="busy() || (pending.requiresReason && !reason().trim())"
+        (click)="confirm()"
+      >
+        @if (busy()) {
+          <span class="spinner spinner-sm"></span><span i18n>Submitting…</span>
+        } @else if (failure()) {
+          <span i18n>Retry request</span>
+        } @else {
+          <span i18n>Confirm change</span>
+        }
+      </button>
+    } @else {
+      <button type="button" class="btn btn-secondary" (click)="close()" i18n>Close</button>
+    }
+  </div>
+</app-dialog>

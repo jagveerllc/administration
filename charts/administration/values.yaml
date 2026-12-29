@@ -1,0 +1,12 @@
+# Supply your own immutable image and an existing Secret whose key is registration.json.
+image: ""
+registrationSecret: administration-registration
+# Use a separate database role with DDL permissions for the migration job if available.
+migrationSecret: ""
+replicas: 1
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    memory: 512Mi

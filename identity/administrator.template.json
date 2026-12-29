@@ -1,0 +1,46 @@
+{
+  "clientId": "administrator",
+  "name": "Administrator",
+  "enabled": false,
+  "protocol": "openid-connect",
+  "publicClient": true,
+  "standardFlowEnabled": true,
+  "implicitFlowEnabled": false,
+  "directAccessGrantsEnabled": false,
+  "serviceAccountsEnabled": false,
+  "fullScopeAllowed": false,
+  "rootUrl": "${origin}",
+  "baseUrl": "/",
+  "redirectUris": ["${origin}/"],
+  "webOrigins": ["${origin}"],
+  "attributes": {
+    "pkce.code.challenge.method": "S256",
+    "post.logout.redirect.uris": "${origin}/",
+    "oauth2.device.authorization.grant.enabled": "false",
+    "oidc.ciba.grant.enabled": "false",
+    "standard.token.exchange.enabled": "false",
+    "acr.loa.map": "{\"1\":1,\"2\":2}",
+    "default.acr.values": "2",
+    "minimum.acr.value": "2"
+  },
+  "authenticationFlowBindingOverrides": {
+    "browser": "${browserFlowId}"
+  },
+  "defaultClientScopes": ["basic", "acr", "web-origins", "profile"],
+  "optionalClientScopes": [],
+  "protocolMappers": [
+    {
+      "name": "administration-api-audience",
+      "protocol": "openid-connect",
+      "protocolMapper": "oidc-audience-mapper",
+      "consentRequired": false,
+      "config": {
+        "included.custom.audience": "administration-api",
+        "access.token.claim": "true",
+        "id.token.claim": "false",
+        "userinfo.token.claim": "false",
+        "introspection.token.claim": "false"
+      }
+    }
+  ]
+}

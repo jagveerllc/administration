@@ -1,0 +1,47 @@
+name: administration
+x-console: &console
+  image: administration:local
+  build: .
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  tmpfs: [/tmp]
+  environment:
+    ADMINISTRATION_CONFIG: /run/secrets/registration
+    ConnectionStrings__Administration: "Host=database;Database=administration;Username=administration;Password=${POSTGRES_PASSWORD:?Set a random hex password in .env}"
+  secrets: [registration]
+
+services:
+  database:
+    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: administration
+      POSTGRES_DB: administration
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a random hex password in .env}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U administration -d administration"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+    volumes: [operations:/var/lib/postgresql/data]
+
+  migrate:
+    <<: *console
+    command: ["migrate"]
+    depends_on:
+      database:
+        condition: service_healthy
+
+  console:
+    <<: *console
+    restart: unless-stopped
+    ports: ["127.0.0.1:5290:8080"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+secrets:
+  registration:
+    file: ./secrets/registration.json
+volumes:
+  operations: {}

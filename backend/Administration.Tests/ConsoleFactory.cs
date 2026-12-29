@@ -1,0 +1,104 @@
+using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Text.Json;
+using Administration.Domain;
+using Administration.Infrastructure;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
+using Microsoft.IdentityModel.Tokens;
+using Microsoft.IdentityModel.Protocols;
+
+namespace Administration.Tests;
+
+public sealed class ConsoleFactory : WebApplicationFactory<Program>
+{
+    public const string Issuer = "https://identity.example.test/realms/bulletin";
+    private readonly RSA _rsa = RSA.Create(2048);
+    private readonly SqliteConnection _connection = new("Data Source=:memory:");
+    private readonly string? _postgres = Environment.GetEnvironmentVariable("ADMINISTRATION_TEST_POSTGRES");
+    internal readonly BulletinProvider Provider = new();
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        builder.UseEnvironment("Testing");
+        builder.UseSetting("ConnectionStrings:Administration", _postgres ?? "Host=unused;Database=unused");
+        builder.UseSetting("Administration:SourceUrl", "https://source.example.test/v1");
+        builder.UseSetting("Administration:Authority", Issuer);
+        for (var i = 0; i < 2; i++)
+        {
+            var id = i == 0 ? "north" : "south";
+            var root = $"Administration:Providers:{i}:";
+            builder.UseSetting(root + "Id", id);
+            builder.UseSetting(root + "Origin", $"https://{id}.internal");
+            builder.UseSetting(root + "Name", $"Bulletins {id}");
+            builder.UseSetting(root + "SigningKey", Convert.ToBase64String(Provider.Keys[id]));
+            builder.UseSetting(root + "ManifestSha256", Convert.ToHexString(SHA256.HashData(Provider.ManifestBytes(id))));
+            builder.UseSetting(root + "Grants:0:Subject", "editor");
+            builder.UseSetting(root + "Grants:0:Permissions:0", "bulletins.read");
+            if (id == "north")
+            {
+                builder.UseSetting(root + "Grants:0:Permissions:1", "bulletins.pin");
+                builder.UseSetting(root + "Grants:1:Subject", "reader");
+                builder.UseSetting(root + "Grants:1:Permissions:0", "bulletins.read");
+            }
+        }
+        builder.ConfigureServices(services =>
+        {
+            services.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, options =>
+            {
+                var metadata = new OpenIdConnectConfiguration { Issuer = Issuer };
+                metadata.SigningKeys.Add(new RsaSecurityKey(_rsa) { KeyId = "idp-test" });
+                options.ConfigurationManager = new StaticConfigurationManager<OpenIdConnectConfiguration>(metadata);
+            });
+            services.AddHttpClient(ProviderClient.ClientName).ConfigurePrimaryHttpMessageHandler(() => Provider);
+            if (_postgres != null) return;
+            _connection.Open();
+            services.RemoveAll<IDbContextFactory<OperationsDb>>();
+            services.RemoveAll<OperationsDb>();
+            services.RemoveAll<DbContextOptions<OperationsDb>>();
+            services.RemoveAll<Microsoft.EntityFrameworkCore.Infrastructure.IDbContextOptionsConfiguration<OperationsDb>>();
+            services.AddDbContextFactory<OperationsDb>(o => o.UseSqlite(_connection));
+        });
+    }
+
+    public OperationsDb Database() => Services.GetRequiredService<IDbContextFactory<OperationsDb>>().CreateDbContext();
+
+    public HttpClient Connect(string? subject = "editor", string audience = "administration-api", string azp = "administrator",
+        string acr = "2", int? age = 1, string type = "Bearer", string issuer = Issuer)
+    {
+        var client = CreateClient();
+        using (var db = Database())
+        {
+            if (_postgres == null) db.Database.EnsureCreated();
+            else db.Database.Migrate();
+        }
+        if (subject == null) return client;
+        var now = DateTimeOffset.UtcNow;
+        var claims = new Dictionary<string, object> { ["azp"] = azp, ["sub"] = subject, ["acr"] = acr, ["typ"] = type };
+        if (age.HasValue) claims["auth_time"] = now.ToUnixTimeSeconds() - age.Value;
+        var token = new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+        {
+            Issuer = issuer, Audience = audience, IssuedAt = now.UtcDateTime,
+            NotBefore = now.UtcDateTime, Expires = now.AddMinutes(3).UtcDateTime,
+            Claims = claims,
+            SigningCredentials = new SigningCredentials(new RsaSecurityKey(_rsa) { KeyId = "idp-test" }, SecurityAlgorithms.RsaSha256)
+        });
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return client;
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        base.Dispose(disposing);
+        if (!disposing) return;
+        _connection.Dispose();
+        _rsa.Dispose();
+    }
+}

@@ -1,0 +1,79 @@
+using System.Text.RegularExpressions;
+
+namespace Administration.Domain;
+
+// This protocol intentionally contains no product names, routes, templates or executable conditions.
+public sealed record InstanceSummary(string Id, string Name);
+public sealed record Manifest(int Version, string InstanceId, Resource[] Resources);
+public sealed record Resource(string Id, string Label, string Description, Column[] Columns, Operation[] Actions);
+public sealed record Column(string Key, string Label);
+public sealed record Operation(string Id, string Label, string Description, bool RequiresReason);
+public sealed record Item(string Id, string Revision, Dictionary<string, string> Values, string[] Actions);
+public sealed record ItemPage(Item[] Items, string? NextCursor);
+public sealed record Change(string ItemId, string Revision, string Reason, Guid RequestId);
+public sealed record Receipt(Guid RequestId, string Status, string Message, string Revision);
+
+public sealed class Rejection(int status, string code, string detail) : Exception(detail)
+{
+    public int Status { get; } = status;
+    public string Code { get; } = code;
+
+    public static Rejection Unavailable() => new(404, "not-found", "The requested resource is unavailable.");
+    public static Rejection Invalid() => new(400, "validation", "Check your input and try again.");
+    public static Rejection BadResponse() => new(502, "invalid-provider-response", "The service returned an incompatible response.");
+    public static Rejection Offline() => new(503, "provider-unavailable", "The service could not confirm the result. Retry with the same request ID.");
+}
+
+public static partial class Protocol
+{
+    [GeneratedRegex(@"\A[a-z][a-z0-9-]{0,62}\z", RegexOptions.CultureInvariant)]
+    private static partial Regex Identifier();
+    [GeneratedRegex(@"\A[A-Za-z][A-Za-z0-9_-]{0,62}\z", RegexOptions.CultureInvariant)]
+    private static partial Regex Field();
+    [GeneratedRegex(@"\A[A-Za-z0-9_-]{1,128}\z", RegexOptions.CultureInvariant)]
+    private static partial Regex Opaque();
+
+    public static bool Id(string? value) => value != null && Identifier().IsMatch(value);
+    public static bool Token(string? value) => value != null && Opaque().IsMatch(value);
+    public static bool Text(string? value, int max, bool optional = false) =>
+        value != null && value.Length <= max && (optional || !string.IsNullOrWhiteSpace(value)) &&
+        !value.Any(c => char.IsControl(c) && c != '\n' && c != '\r' && c != '\t');
+
+    private static bool ValidSet<T>(T[]? values, int maximum, Func<T, string> key) where T : class =>
+        values is { Length: > 0 } && values.Length <= maximum && !values.Any(v => v == null) &&
+        values.Select(key).Distinct(StringComparer.Ordinal).Count() == values.Length;
+
+    public static void Validate(this Manifest manifest, string instance)
+    {
+        if (manifest.Version != 1 || manifest.InstanceId != instance ||
+            !ValidSet(manifest.Resources, 32, r => r.Id))
+            throw Rejection.BadResponse();
+        foreach (var r in manifest.Resources)
+        {
+            if (!Id(r.Id) || !Text(r.Label, 100) || !Text(r.Description, 500, true) ||
+                !ValidSet(r.Columns, 12, c => c.Key) ||
+                r.Columns.Any(c => c.Key == null || !Field().IsMatch(c.Key) || c.Key is "prototype" or "constructor" || !Text(c.Label, 100)) ||
+                !ValidSet(r.Actions, 16, a => a.Id) ||
+                r.Actions.Any(a => !Id(a.Id) || a.Id == "read" || !Text(a.Label, 100) || !Text(a.Description, 500, true)))
+                throw Rejection.BadResponse();
+        }
+    }
+
+    // Do not forward additional provider fields or unavailable actions to a less privileged browser.
+    public static ItemPage ForOperator(this ItemPage page, Resource original, Resource allowed)
+    {
+        if (page.Items == null || page.Items.Length > 100 ||
+            (page.NextCursor != null && !Text(page.NextCursor, 512)) ||
+            page.Items.Any(item => item == null || !Token(item.Id) || !Token(item.Revision) ||
+                item.Values == null || item.Values.Count != original.Columns.Length ||
+                original.Columns.Any(c => !item.Values.TryGetValue(c.Key, out var value) || !Text(value, 2000, true)) ||
+                item.Actions == null || item.Actions.Length > original.Actions.Length ||
+                item.Actions.Any(name => !original.Actions.Any(a => a.Id == name))) ||
+            page.Items.Select(i => i.Id).Distinct().Count() != page.Items.Length)
+            throw Rejection.BadResponse();
+        return page with { Items = page.Items.Select(item => item with
+        {
+            Actions = item.Actions.Intersect(allowed.Actions.Select(a => a.Id)).ToArray()
+        }).ToArray() };
+    }
+}
