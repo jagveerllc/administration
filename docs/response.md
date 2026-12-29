@@ -7,7 +7,8 @@ Keep the completed register, operator contacts and evidence in restricted storag
 ## Before accepting reports
 
 Assign a duty reviewer, a deputy, an independent appeal reviewer and an escalation contact for
-privacy and legal matters. Reviewers need training, recent MFA and the correct queue grants.
+privacy and legal matters. Where [one person runs the installation](support.md#when-one-person-runs-the-installation),
+they are the first three, and the exercises about a second reviewer don't apply. Reviewers need training, recent MFA and the correct queue grants.
 Confirm who can pause publishing, restrict distribution, preserve records and contact counsel.
 Publish only contact routes and commitments that someone has tested and can staff. If coverage
 or enforcement breaks, pause expansion, keep the fallback monitored and escalate immediately.

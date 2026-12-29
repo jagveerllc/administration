@@ -1,9 +1,9 @@
-# Product operator cutover
+# What each product hands over
 
-Two settings control separate responsibilities. `Administration:Enabled` delegates product
-curation in Ayrport and Biostox. `AdministrationSupport:Enabled` routes reports and bugs to a
-private [Support queue](support.md). Enabling one leaves the other unchanged. Review both
-on every installation. Use a separate signing key and queue key per instance.
+What an app hands over is two separate settings. `Administration:Enabled` delegates product
+curation in Ayrport and Biostox (each app's `docs/configuration.md`). `AdministrationSupport:Enabled` routes reports and bugs to a
+private [Support queue](support.md) (**Reports** in each app's `docs/shared-settings.md`). Enabling one leaves the other unchanged.
+Use a separate signing key and queue key per instance.
 
 | Product | Delegated product actions | Support item kinds | Local access to preserve |
 | --- | --- | --- | --- |

@@ -33,8 +33,9 @@ may hold or release records and check queue health. Both lists must be subsets o
 A reviewer cannot act on a personal case or decide the appeal of their own decision. During an
 appeal the original reviewer has no actions. After the independent decision they may manage a
 hold if they are a custodian and propose restoration if they are a specialist. They still cannot
-approve restoration. Provide at least two eligible specialists, independent custody coverage for
-open appeals and an escalation contact. Require recent MFA for actions. For Team content, set private
+approve restoration. So an installation needs at least two eligible specialists, independent custody
+coverage for open appeals and an escalation contact, unless
+[one person runs it](#when-one-person-runs-the-installation). Require recent MFA for actions. For Team content, set private
 `Support.Review` with the Accounts HTTPS `Origin`, `InstanceId` and a separate Base64 `ReviewerKey`
 matching `ProfileSupport:ReviewerKey`. Missing configuration, an unavailable membership service
 or current membership withholds Team cases from that reviewer. Check other conflicts manually.
@@ -43,8 +44,9 @@ or current membership withholds Team cases from that reviewer. Check other confl
 
 `Support.SoleReviewer` lets the only reviewer decide everything: appeals of their own decisions, restorations that they proposed,
 and cases about their own content or Teams. The process refuses to start with it when the queues name more than one reviewer, so
-adding a second person brings the independent review back. The case history still names who decided what. Turn it off as soon as
-someone else can review.
+adding a second person brings the independent review back. The case history still names who decided what. Name that person as
+reviewer, specialist and custodian of every queue. They get no second alert as a deputy. Turn it off as soon as someone else can
+review.
 
 ## Public configuration
 
@@ -84,7 +86,8 @@ On a private queue, set `ServiceKey` to a unique 32–64 byte Base64-encoded ran
 `ItemKinds` to exactly the types the adapter enforces. Use the same identifier as the app instance.
 Keep profile and agent decisions in a dedicated identity queue, separate from product item types.
 Each brand, installation and credential purpose requires a separate key. Never reuse a provider
-signing key. Connect the matching runtime only after validating historical restrictions and rollback.
+signing key. Every app has the same settings for its side, under **Reports** in its `docs/shared-settings.md`. Connect one
+only after its [earlier decisions](migration.md) are here.
 `/internal/support/v1/` is on the private port 8081 alone. Never publish that port. Service requests send `X-Instance-Key`.
 Bugs use the same private route with a description, subject, version and request ID. A queue can
 take bugs alone with an empty item list. No product submits decisions on public routes.
@@ -99,7 +102,8 @@ the case in Support, gets a notice, and another one when it is visible again. Pr
 ### What was reported
 
 A product can send a copy with a report: the reported text, its address and up to four pictures, or for a bug the page, the browser,
-its log and a screenshot. A product's `AdministrationSupport:SendCopies` turns that off. Reviewers open the copy with **Show what
+its log and a screenshot. It does so when `AdministrationSupport:SendCopies` is on in that product, which it isn't at first. Reviewers
+open the copy with **Show what
 was reported**, and each look is in the journal. It is never part of the conversation that a reporter or an owner reads. Pictures
 are PNG, JPEG or WebP, and a copy that breaks the limits is left out while the report still counts. Tell people in your privacy
 policy that reports include a copy and how long you keep it.
@@ -178,7 +182,7 @@ For an urgent or overdue alert choose **Assign to me** after receiving the alert
 claims or closes it within five minutes the worker queues a `deputy` notice, even if the first
 page was accepted by the relay. An appeal starts its own triage clock. An earlier triage alert
 stays closed, while each unresolved duty still needs acknowledgment. The desk shows the next
-deadline even for a closed case. Configure the deputy topic to reach a second human. The health endpoint
+deadline even for a closed case. With several reviewers, configure the deputy topic to reach a second human. The health endpoint
 also reports the oldest pending notice and the number of cases with unacknowledged alerts.
 Monitor those fields independently from the site. If delivery stops, a duty reviewer must
 inspect pending work and contact the deputy directly. Exercise the failure path with synthetic
