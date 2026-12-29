@@ -124,6 +124,10 @@ class PackagingTests(unittest.TestCase):
                            ("probeIngress", [{"from": [{"ipBlock": {"cidr": "192.0.2.0/24"}}], "ports": [{"port": 8080}]}]),
                            ("supportIngress", [{"from": [{"namespaceSelector": {}}], "ports": [{"port": 8080}]}])):
             unsafe.append({"networkPolicy": {name: rule}})
+        for selector in ("podSelector", "namespaceSelector"):
+            broad = {selector: {"matchLabels": {"app": "controller"}}}
+            for name, direction, port in (("operatorIngress", "from", 8080), ("operatorEgress", "to", 443)):
+                unsafe.append({"networkPolicy": {name: [{direction: [broad], "ports": [{"port": port}]}]}})
         for override in unsafe:
             with self.subTest(override=override):
                 self.render(override, failure=True)

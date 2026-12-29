@@ -16,7 +16,7 @@ jobs:
         env:
           POSTGRES_PASSWORD: ephemeral
           POSTGRES_DB: operations
-        ports: ['5432:5432']
+        ports: ['127.0.0.1:5432:5432']
         options: >-
           --health-cmd "pg_isready -U postgres -d operations"
           --health-interval 5s --health-timeout 3s --health-retries 15
@@ -57,11 +57,13 @@ jobs:
           npm run test:support -- --watch=false
           npm run build
           npm run build:support
-      - name: Exercise the operator and public origins against one database
+      - name: Verify migrated database grants and both origins with dedicated logins
         env:
-          ADMINISTRATION_TEST_POSTGRES: Host=127.0.0.1;Database=operations;Username=postgres;Password=ephemeral
+          INSTALLATION_TEST_CONTAINER: ${{ job.services.postgres.id }}
           TEST_STATIC: "1"
-        run: node --test examples/installation.test.mjs
+        run: |
+          test -n "$INSTALLATION_TEST_CONTAINER"
+          node --test examples/installation.test.mjs
       - name: Check self-host packaging
         run: |
           POSTGRES_PASSWORD=ephemeral docker compose --profile support config -q

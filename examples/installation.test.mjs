@@ -1,7 +1,7 @@
 // Exercise a single compiled host over real loopback HTTP with two independent providers.
 // The temporary issuer trusts only the key generated for this test.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { generateKeyPairSync, randomBytes, randomUUID, sign } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, symlink, rm, readFile } from 'node:fs/promises';
@@ -12,10 +12,87 @@ import { test } from 'node:test';
 import { bulletin } from './bulletin.mjs';
 
 const database = process.env.ADMINISTRATION_TEST_POSTGRES;
+const container = process.env.INSTALLATION_TEST_CONTAINER;
+const apiDirectory = new URL('../backend/Administration.Api/bin/Release/net10.0/', import.meta.url);
+
+// Only use a designated disposable PostgreSQL 17 container. The existing direct-database
+// fixture remains available to local developers. CI always exercises the isolated roles.
+async function installation(t) {
+  if (!container) return { operator: database, support: database };
+  assert.match(container, /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/);
+  const port = process.env.INSTALLATION_TEST_PORT ?? '5432';
+  const password = process.env.INSTALLATION_TEST_PASSWORD ?? 'ephemeral';
+  assert.match(port, /^\d{1,5}$/);
+  assert.ok(!/[;\r\n]/.test(password));
+  const suffix = randomBytes(12).toString('hex');
+  const db = 'installation_' + suffix;
+  const operator = 'operator_' + suffix;
+  const support = 'support_' + suffix;
+  const operatorPassword = randomBytes(24).toString('hex');
+  const supportPassword = randomBytes(24).toString('hex');
+  const connect = (name, key) =>
+    `Host=127.0.0.1;Port=${port};Database=${db};Username=${name};Password=${key}`;
+
+  function sql(input, expectedError = null, catalog = db) {
+    const r = spawnSync('docker', ['exec', '-i', container, 'psql', '-XqAtw', '-U', 'postgres',
+      '-d', catalog, '-v', 'ON_ERROR_STOP=1', '-v', 'operator_role=' + operator, '-v', 'support_role=' + support],
+    { input, encoding: 'utf8', timeout: 10000 });
+    if (expectedError) {
+      assert.equal(r.status, 3, 'Expected the privilege check to fail');
+      assert.match(r.stderr, expectedError);
+    } else {
+      assert.equal(r.status, 0, 'Synthetic database setup or grant failed');
+    }
+  }
+
+  sql('CREATE DATABASE ' + db, null, 'postgres');
+  t.after(() => sql(`DROP DATABASE ${db} WITH (FORCE);
+    DROP ROLE IF EXISTS ${operator}; DROP ROLE IF EXISTS ${support};`, null, 'postgres'));
+  const migrated = spawnSync('dotnet', ['Administration.Api.dll', 'migrate'], {
+    cwd: apiDirectory, timeout: 30000,
+    env: { PATH: process.env.PATH, HOME: process.env.HOME, DOTNET_ROOT: process.env.DOTNET_ROOT,
+      Administration__Authority: 'https://issuer.example.test', Administration__SourceUrl: 'https://source.example.test/',
+      ConnectionStrings__Administration: connect('postgres', password) }
+  });
+  assert.equal(migrated.status, 0, 'Isolated schema migration failed');
+  sql(`CREATE ROLE ${operator} LOGIN PASSWORD '${operatorPassword}';
+    CREATE ROLE ${support} LOGIN PASSWORD '${supportPassword}';
+    REVOKE CONNECT ON DATABASE ${db} FROM PUBLIC;`);
+  const grants = await readFile(new URL('../charts/postgresql/access.sql', import.meta.url), 'utf8');
+  sql(grants, /with CONNECT/);
+  sql(`GRANT CONNECT ON DATABASE ${db} TO ${operator};`);
+  sql(grants, /with CONNECT/);
+  sql(`GRANT CONNECT ON DATABASE ${db} TO ${support};`);
+  for (const grant of ['DELETE ON "Commands"', 'TRUNCATE ON "Cases"', 'TRIGGER ON "Entries"',
+    'UPDATE ("Held") ON "Cases"', 'SELECT ("Message") ON "Entries"']) {
+    sql('GRANT ' + grant + ' TO PUBLIC;');
+    sql(grants, /Remove PUBLIC grants/);
+    sql('REVOKE ' + grant + ' FROM PUBLIC;');
+  }
+  sql('ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO PUBLIC;');
+  sql(grants, /Remove PUBLIC grants/);
+  sql('ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE SELECT ON TABLES FROM PUBLIC;');
+  sql(`GRANT ${operator} TO ${support};`);
+  sql(grants, /inherited roles/);
+  sql(`REVOKE ${operator} FROM ${support};`);
+  sql(grants);
+  sql(grants);
+  for (const denied of ['SELECT * FROM "Commands"', 'TRUNCATE "Decisions"', 'UPDATE "Cases" SET "Restriction"=true',
+    'UPDATE "Cases" SET "Held"=true', 'DELETE FROM "Entries"', 'SELECT * FROM "__EFMigrationsHistory"']) {
+    sql(`SET ROLE ${support}; ${denied};`, /permission denied/);
+  }
+  sql(`SET ROLE ${operator}; DELETE FROM "Commands";`, /permission denied/);
+  sql(`SET ROLE ${operator}; CREATE TABLE public.unexpected_ddl (id int);`, /permission denied/);
+  return { operator: connect(operator, operatorPassword), support: connect(support, supportPassword) };
+}
+
 const encode = obj => Buffer.from(JSON.stringify(obj)).toString('base64url');
 
 test('one console manages two boards, applies a change once and retires a board',
-  { skip: !database, timeout: 60000 }, async t => {
+  { skip: !database && !container, timeout: 120000 }, async t => {
+    const servers = [];
+    t.after(async () => { for (const stop of servers) await stop(); });
+    const runtime = await installation(t);
     async function listen(server) {
       server.listen(0, '127.0.0.1');
       t.after(() => server.close());
@@ -59,7 +136,7 @@ test('one console manages two boards, applies a change once and retires a board'
     async function run(providers, guest = false) {
       const env = { PATH: process.env.PATH, HOME: process.env.HOME, DOTNET_ROOT: process.env.DOTNET_ROOT,
         ASPNETCORE_ENVIRONMENT: 'Development', ASPNETCORE_URLS: 'http://127.0.0.1:0',
-        ConnectionStrings__Administration: database, Administration__Authority: authority,
+        ConnectionStrings__Administration: guest ? runtime.support : runtime.operator, Administration__Authority: authority,
         Administration__SourceUrl: 'https://source.example.org/test' };
       function setting(prefix, value) {
         if (typeof value === 'string') env[prefix] = value;
@@ -75,7 +152,7 @@ test('one console manages two boards, applies a change once and retires a board'
         })}]
       });
       const child = spawn('dotnet', ['Administration.Api.dll'], {
-        cwd: new URL('../backend/Administration.Api/bin/Release/net10.0/', import.meta.url),
+        cwd: apiDirectory,
         env, stdio: ['ignore', 'pipe', 'inherit']
       });
       const stop = async () => {
@@ -84,7 +161,7 @@ test('one console manages two boards, applies a change once and retires a board'
         child.kill();
         await exit;
       };
-      t.after(stop);
+      servers.push(stop);
       const base = await new Promise((resolve, reject) => {
         child.once('error', reject);
         child.once('exit', () => reject(new Error('API exited before listening')));
@@ -102,6 +179,9 @@ test('one console manages two boards, applies a change once and retires a board'
 
     const { stop, call, base } = await run([north, south]);
     const site = await run([], true);
+    for (const origin of [base, site.base]) {
+      assert.equal((await fetch(origin + '/health/ready')).status, 200);
+    }
     if (process.env.TEST_STATIC) {
       const page = await (await fetch(site.base + '/')).text();
       assert.match(page, /mailto:help@example.org/);
@@ -138,6 +218,10 @@ test('one console manages two boards, applies a change once and retires a board'
     const visible = await customer.text();
     assert.doesNotMatch(visible, /Staff-only receipt/);
     assert.match(visible, /Verified reply/);
+    const reply = await post(personal + '/messages', {
+      requestId: randomUUID(), action: 'reply', revision: 3, message: 'Member follow-up'
+    }, { 'X-Case-Key': key });
+    assert.equal(reply.status, 200);
     const internal = '/internal/support/v1/' + queue + '/decisions?after=0';
     const machine = { headers: { 'X-Instance-Key': machineKey } };
     assert.equal((await fetch(site.base + internal, machine)).status, 404);
