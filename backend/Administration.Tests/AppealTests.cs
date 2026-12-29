@@ -139,7 +139,7 @@ public sealed class AppealTests
         machine.DefaultRequestHeaders.Add("X-Instance-Key", app.MachineKey);
         async Task<Guid> Report(string subject, string version)
         {
-            var notice = new ProductNotice(Guid.NewGuid(), subject, "spam", "An issue", "notice", "42", version, "author", true, null);
+            var notice = new ProductNotice(Guid.NewGuid(), queue + subject, "spam", "An issue", "notice", "42", version, "author", true, null);
             var result = await machine.PostAsJsonAsync($"/internal/support/v1/{queue}/reports", notice);
             result.EnsureSuccessStatusCode();
             return (await result.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();

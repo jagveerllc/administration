@@ -121,7 +121,7 @@ public sealed class SupportTests
         Assert.Equal(HttpStatusCode.BadRequest, (await Report(notice with { Reporter = "author" })).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await Report(notice with { MembershipChecked = false })).StatusCode);
         foreach (var reporter in new[] { "one", "two", "two", "three" })
-            (await Report(notice with { Reporter = reporter, RequestId = Guid.NewGuid() })).EnsureSuccessStatusCode();
+            (await Report(notice with { Reporter = queue + reporter, RequestId = Guid.NewGuid() })).EnsureSuccessStatusCode();
         var page = await machine.GetFromJsonAsync<JsonElement>(path + "/decisions?after=0");
         Assert.Equal(1, page.GetProperty("position").GetInt64());
         Assert.True(page.GetProperty("events")[0].GetProperty("hidden").GetBoolean());
@@ -212,5 +212,28 @@ public sealed class SupportTests
         Assert.True(last[0].GetProperty("hidden").GetBoolean());
         Assert.False(last[1].GetProperty("hidden").GetBoolean());
         Assert.False((await db.Decisions.SingleAsync(d => d.Instance == queue && d.Position == 1)).Hidden);
+    }
+
+    [Fact]
+    public async Task Ordinary_daily_quota_does_not_block_a_separate_legal_notice()
+    {
+        var queue = "quota-" + Guid.NewGuid().ToString("N");
+        var actor = "person-" + Guid.NewGuid().ToString("N");
+        await using var app = new ConsoleFactory { UseCases = true, Queue = queue };
+        var machine = app.Connect(null);
+        machine.DefaultRequestHeaders.Add("X-Instance-Key", app.MachineKey);
+        await using var db = app.Database();
+        for (var i = 0; i < 20; i++)
+            db.Cases.Add(new SupportCase
+            {
+                Instance = queue, Kind = "report", ReceivedAt = DateTime.UtcNow, Applicant = actor,
+                ItemId = i.ToString(), ItemKind = "notice", Reference = "notice/" + i
+            });
+        await db.SaveChangesAsync();
+        var path = "/internal/support/v1/" + queue + "/reports";
+        var item = new ProductNotice(Guid.NewGuid(), actor, "spam", "Complaint", "notice", "new", "v1", "author", true, null);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await machine.PostAsJsonAsync(path, item)).StatusCode);
+        var legal = item with { RequestId = Guid.NewGuid(), Category = "copyright" };
+        Assert.Equal(HttpStatusCode.OK, (await machine.PostAsJsonAsync(path, legal)).StatusCode);
     }
 }
