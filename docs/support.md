@@ -71,6 +71,7 @@ legal filing. Use a separately controlled preservation and specialist response p
 
 On a private queue, set `ServiceKey` to a unique 32–64 byte Base64-encoded random secret and
 `ItemKinds` to exactly the types the adapter enforces. Use the same identifier as the app instance.
+Keep profile and agent decisions in a dedicated identity queue, separate from product item types.
 Each brand, installation and credential purpose requires a separate key. Never reuse a provider
 signing key. Connect the matching runtime only after validating historical restrictions and rollback.
 Block public and browser access to `/internal/support/v1/`. Service requests send `X-Instance-Key`.

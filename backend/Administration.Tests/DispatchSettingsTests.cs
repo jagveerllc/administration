@@ -67,4 +67,18 @@ public sealed class DispatchSettingsTests
         foreach (var value in new[] { "", "invalid", Key(31), Key(65) })
             Assert.Throws<InvalidOperationException>(() => Private(Relay, value).Validate(new()));
     }
+
+    [Fact]
+    public void A_product_and_an_identity_consumer_cannot_share_a_decision_feed()
+    {
+        static SupportSettings Feed(params string[] kinds) => new()
+        {
+            Enabled = true, FallbackEmail = "help@example.test",
+            Queues = [new() { Id = "north", Name = "North", Reviewers = ["reviewer"], ServiceKey = Key(), ItemKinds = kinds }]
+        };
+        Feed("profile", "agent").Validate(new());
+        Feed("title", "comment").Validate(new());
+        Assert.Throws<InvalidOperationException>(() => Feed("title", "profile").Validate(new()));
+        Assert.Throws<InvalidOperationException>(() => Feed("agent", "comment").Validate(new()));
+    }
 }

@@ -74,7 +74,12 @@ public sealed class SupportSettings
             Require(Public || q.Reviewers.Length > 0 && q.Reviewers.All(v => Protocol.Text(v, 255)) &&
                 q.Custodians.Concat(q.Specialists).All(q.Reviewers.Contains));
             if (q.ServiceKey != null)
+            {
                 Require(RegisterHeaderKey(q.ServiceKey) && q.ItemKinds.All(Protocol.Id));
+                // An identity feed and a product feed use different identifiers and consumers.
+                Require(q.ItemKinds.All(k => k is "profile" or "agent") ||
+                    q.ItemKinds.All(k => k is not ("profile" or "agent")));
+            }
         }
     }
 }

@@ -73,7 +73,6 @@ public sealed class ConsoleFactory : WebApplicationFactory<Program>
                 builder.UseSetting(prefix + "Custodians:0", "reviewer");
                 builder.UseSetting(prefix + "ServiceKey", MachineKey);
                 builder.UseSetting(prefix + "ItemKinds:0", ItemKind);
-                builder.UseSetting(prefix + "ItemKinds:1", "profile");
             }
         }
         for (var i = 0; !Public && i < 2; i++)
