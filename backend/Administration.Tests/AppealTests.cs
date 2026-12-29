@@ -91,7 +91,14 @@ public sealed class AppealTests
         accounts.IsOwner = true;
         var requested = await MemberAction(first, member, appeal);
         Assert.Equal(3, accounts.Checks);
-        Assert.DoesNotContain((await MemberAction(first, reporter)).Messages, m => m.Message.Contains("Private defense"));
+        var submitted = await MemberAction(first, reporter);
+        Assert.DoesNotContain(submitted.Messages, m => m.Message.Contains("Private defense"));
+        Assert.Equal("closed", submitted.Status);
+        Assert.Empty(submitted.Actions);
+        Assert.DoesNotContain("appeal", submitted.Categories);
+        var lateReply = new CaseAction(Guid.NewGuid(), requested.Revision, "reply", "Private reporter information");
+        await Assert.ThrowsAsync<Rejection>(() => MemberAction(first, reporter, lateReply));
+        Assert.DoesNotContain((await MemberAction(first, member)).Messages, m => m.Message.Contains("reporter information"));
         Assert.Equal(HttpStatusCode.Forbidden, (await Staff(reviewer, first, requested.Revision, "overturn")).StatusCode);
         (await Staff(deputy, first, requested.Revision, "overturn")).EnsureSuccessStatusCode();
         var remaining = await MemberAction(second, member, appeal with { RequestId = Guid.NewGuid() });

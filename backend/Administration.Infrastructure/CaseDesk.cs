@@ -232,7 +232,7 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
             "note" or "hold" or "release" or "assign" or "escalate" or "verify" => "internal",
             _ when request.Action.StartsWith("confirm/", StringComparison.Ordinal) ||
                 request.Action.StartsWith("failed/", StringComparison.Ordinal) => "internal",
-            _ when owner || (decision || ticket.Appealed) && ticket.ItemId != null => "owner",
+            _ when owner || viewer.Staff && (decision || ticket.Appealed) && ticket.ItemId != null => "owner",
             _ => "applicant"
         };
         var action = request.Action;

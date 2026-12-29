@@ -80,7 +80,7 @@ public sealed class SupportCase
         var actions = new List<string>();
         if (!staff)
         {
-            if (Status != "closed" && (!owner || Appealed)) actions.Add("reply");
+            if (Status != "closed" && (ItemId == null || (owner ? Appealed : !Appealed))) actions.Add("reply");
             if (!owner && !Appealed && Status != "closed" && ItemId == null && Kind == "privacy" && !Verified)
             {
                 actions.Add("correct-contact");
@@ -173,9 +173,13 @@ public sealed class SupportCase
         var visible = History.Where(e => staff || (owner ? e.Audience == "owner" : e.Audience == "applicant"))
             .OrderBy(e => e.Revision).Select(e => new MessageView(
                 e.Audience == "internal" ? "internal" : e.Staff ? "operator" : "applicant", e.Message, e.At));
-        return new(Id, Instance, Kind, Reference, Status, Revision, ReceivedAt, DueAt,
+        // An owner's appeal is a separate conversation from the reporter's closed submission.
+        var original = !staff && !owner && ItemId != null && Appealed;
+        var revision = original ? History.Where(e => e.Action is "restrict" or "restore")
+            .Select(e => e.Revision).DefaultIfEmpty(1).Min() : Revision;
+        return new(Id, Instance, Kind, Reference, original ? "closed" : Status, revision, ReceivedAt, original ? null : DueAt,
             Allowed(subject, staff, custody, now, owner), visible.ToArray(),
-            Clocks.Select(c => c.Category).Order().ToArray(), staff ? Held : null, staff ? Assignee : null,
+            Clocks.Where(c => !original || c.Category != "appeal").Select(c => c.Category).Order().ToArray(), staff ? Held : null, staff ? Assignee : null,
             staff ? Contact : null, staff ? Representative : null, staff ? Priority : null, staff ? Appealed && ItemId != null ? "owner" : "applicant" : null);
     }
 }
