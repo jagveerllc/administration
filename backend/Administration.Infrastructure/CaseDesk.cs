@@ -24,7 +24,7 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
         (c.Owner == v.Subject || c.Owner.StartsWith("workspace/", StringComparison.Ordinal));
     private CaseView View(SupportCase c, Viewer v) => c.View(v.Subject, v.Staff, Custody(c, v), Now, Owner(c, v));
 
-    private IQueryable<SupportCase> Scoped(Viewer viewer, bool receipt, string? verifiedTeam = null)
+    private IQueryable<SupportCase> Scoped(Viewer viewer, bool receipt, string[]? verifiedTeams = null)
     {
         if (viewer.Staff)
         {
@@ -37,12 +37,13 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
         }
         var queues = settings.Queues.Select(q => q.Id)
             .Concat(viewer.Subject == null || viewer.Key != null ? [] : settings.HistoryOnly).ToArray();
+        verifiedTeams ??= [];
         var active = Loaded.Where(c => c.RedactedAt == null && queues.Contains(c.Instance));
         if (receipt && viewer.Key != null) return active.Where(c => c.AccessHash != null);
         if (viewer.Subject == null) throw Rejection.Unavailable();
         return active.Where(c => c.Applicant == viewer.Subject ||
             (c.Owner == viewer.Subject && !c.Owner.StartsWith("workspace/") ||
-                verifiedTeam != null && c.Owner == verifiedTeam) && (c.Restriction == true || c.Appealed));
+                verifiedTeams.Contains(c.Owner!)) && (c.Restriction == true || c.Appealed));
     }
 
     private async Task<SupportCase> Find(Guid id, Viewer v, CancellationToken ct)
@@ -55,7 +56,7 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
                 c.RedactedAt == null && (c.Restriction == true || c.Appealed) &&
                 c.Owner != null && c.Owner.StartsWith("workspace/")).Select(c => c.Owner).SingleOrDefaultAsync(ct);
             if (team != null && await ownership.Owns(v.Subject, team["workspace/".Length..], ct))
-                ticket = await Scoped(v, true, team).SingleOrDefaultAsync(c => c.Id == id, ct);
+                ticket = await Scoped(v, true, [team]).SingleOrDefaultAsync(c => c.Id == id, ct);
         }
         if (ticket != null && v.Staff && ticket.Owner is { } owner && owner.StartsWith("workspace/", StringComparison.Ordinal) &&
             !await ownership.Independent(v.Subject!, owner["workspace/".Length..], ct)) throw Rejection.Unavailable();
@@ -72,7 +73,8 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
 
     public async Task<CasePage> List(Viewer viewer, string? instance, string? status, string? cursor, CancellationToken ct)
     {
-        var query = Scoped(viewer, false).AsNoTracking();
+        var owned = !viewer.Staff && viewer.Subject != null ? await ownership.Owned(viewer.Subject, ct) : [];
+        var query = Scoped(viewer, false, owned).AsNoTracking();
         if (!string.IsNullOrEmpty(instance)) query = query.Where(c => c.Instance == instance);
         if (!string.IsNullOrEmpty(status)) query = query.Where(c => c.Status == status);
         var offset = 0;
@@ -206,7 +208,9 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
         if (decision && ticket.ItemId != null)
         {
             await Lock("decisions/" + ticket.Instance, ct);
-            if (!ticket.Appealed && ticket.Kind == "report" && await db.Cases.AnyAsync(c => c.Instance == ticket.Instance && c.ItemKind == ticket.ItemKind &&
+            // Never restrict a stale version. A reviewer can still clear its own temporary
+            // ground, with Decide preserving every newer restriction.
+            if (request.Action == "restrict" && ticket.Kind == "report" && await db.Cases.AnyAsync(c => c.Instance == ticket.Instance && c.ItemKind == ticket.ItemKind &&
                     c.ItemId == ticket.ItemId && c.ItemVersion != ticket.ItemVersion && c.ReceivedAt > ticket.ReceivedAt, ct))
                 throw SupportCase.Stale();
             await Decide(ticket, ticket.Restriction!.Value, false, ct);

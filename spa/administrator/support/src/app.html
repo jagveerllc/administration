@@ -440,7 +440,8 @@
       @case ('history') {
         <h1 class="page-title" i18n>My requests</h1>
         <p class="page-subtitle mb-5" i18n>
-          Personal requests and decisions appear here. For a Team decision, choose Open by case ID.
+          Your requests and decisions for workspaces you currently own. You can also open a decision
+          by case ID.
         </p>
         @if (!busy() && !problem() && !cases().length) {
           <p class="empty-state card" i18n>No requests yet.</p>

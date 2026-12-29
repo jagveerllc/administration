@@ -19,6 +19,15 @@ public sealed class AppealTests
         public HttpClient CreateClient(string name) => new(this, false);
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
+            if (request.RequestUri?.AbsolutePath.EndsWith("/owned", StringComparison.Ordinal) == true)
+            {
+                var listing = await request.Content!.ReadFromJsonAsync<JsonElement>(ct);
+                Assert.Equal("member", listing.GetProperty("subject").GetString());
+                return new(HttpStatusCode.OK)
+                {
+                    Content = JsonContent.Create(new { ids = IsOwner ? new[] { "team" } : Array.Empty<string>(), more = false })
+                };
+            }
             if (request.RequestUri?.AbsolutePath.EndsWith("/independent", StringComparison.Ordinal) == true)
             {
                 var check = await request.Content!.ReadFromJsonAsync<JsonElement>(ct);
@@ -62,6 +71,14 @@ public sealed class AppealTests
                 services.GetRequiredService<IJournal>(), new TeamOwnership(settings, accounts));
             return action == null ? await desk.Read(id, viewer, default) : await desk.Act(id, viewer, action, default);
         }
+        async Task<CasePage> History()
+        {
+            await using var scope = app.Services.CreateAsyncScope();
+            var services = scope.ServiceProvider;
+            var desk = new CaseDesk(services.GetRequiredService<OperationsDb>(), settings, TimeProvider.System,
+                services.GetRequiredService<IJournal>(), new TeamOwnership(settings, accounts));
+            return await desk.List(member, null, null, null, default);
+        }
         async Task<Guid> Report()
         {
             var notice = new ProductNotice(Guid.NewGuid(), "claimant", "copyright", "Private complaint", "notice",
@@ -83,10 +100,12 @@ public sealed class AppealTests
         Assert.Equal(2, (await reviewer.GetFromJsonAsync<CasePage>("/api/cases"))!.Items.Length);
         (await Staff(reviewer, first, 1, "restrict")).EnsureSuccessStatusCode();
         (await Staff(reviewer, second, 1, "restrict")).EnsureSuccessStatusCode();
+        Assert.Equal(2, (await History()).Items.Length);
         var view = await MemberAction(first, member);
         Assert.Equal("Decision for the owner", Assert.Single(view.Messages).Message);
         var appeal = new CaseAction(Guid.NewGuid(), view.Revision, "appeal", "Private defense");
         accounts.IsOwner = false;
+        Assert.Empty((await History()).Items);
         await Assert.ThrowsAsync<Rejection>(() => MemberAction(first, member, appeal));
         accounts.IsOwner = true;
         var requested = await MemberAction(first, member, appeal);
@@ -106,5 +125,37 @@ public sealed class AppealTests
         await using var db = app.Database();
         var events = await db.Decisions.Where(d => d.Instance == queue).OrderBy(d => d.Position).Select(d => d.Hidden).ToListAsync();
         Assert.Equal([true, true, true, false], events);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Clear_superseded_temporary_hide_without_reversing_a_new_decision(bool newerBlock)
+    {
+        var queue = "stale-" + Guid.NewGuid().ToString("N");
+        await using var app = new ConsoleFactory { UseCases = true, Queue = queue };
+        using var machine = app.Connect(null);
+        using var reviewer = app.Connect("reviewer");
+        machine.DefaultRequestHeaders.Add("X-Instance-Key", app.MachineKey);
+        async Task<Guid> Report(string subject, string version)
+        {
+            var notice = new ProductNotice(Guid.NewGuid(), subject, "spam", "An issue", "notice", "42", version, "author", true, null);
+            var result = await machine.PostAsJsonAsync($"/internal/support/v1/{queue}/reports", notice);
+            result.EnsureSuccessStatusCode();
+            return (await result.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        }
+        Task<HttpResponseMessage> Decide(Guid id, string action) => reviewer.PostAsJsonAsync($"/api/cases/{id}/actions",
+            new CaseAction(Guid.NewGuid(), 1, action, "Reviewed version"));
+        var original = await Report("one", "v1");
+        await Report("two", "v1");
+        await Report("three", "v1");
+        var next = await Report("four", "v2");
+        Assert.Equal(HttpStatusCode.Conflict, (await Decide(original, "restrict")).StatusCode);
+        (await Decide(next, newerBlock ? "restrict" : "restore")).EnsureSuccessStatusCode();
+        (await Decide(original, "restore")).EnsureSuccessStatusCode();
+        await using var db = app.Database();
+        var events = await db.Decisions.Where(d => d.Instance == queue).OrderBy(d => d.Position).Select(d => d.Hidden).ToListAsync();
+        Assert.Equal([true, true, newerBlock], events);
+        Assert.False(await db.Cases.AnyAsync(c => c.Instance == queue && c.Status != "closed"));
     }
 }

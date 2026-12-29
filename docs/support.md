@@ -43,9 +43,10 @@ queue IDs, names, issuer and source URL. Use an actively monitored mailbox. Leav
 reviewer lists, dispatch settings, retention and item keys. For optional member history, configure
 the [dedicated client](../identity/README.md#optional-support-sign-in). For Team appeals add
 `Support.Ownership` with an HTTPS `Origin` for Accounts, `InstanceId` and a unique Base64
-`OwnerKey` matching Accounts `ProfileSupport:OwnerKey`. The only query is a current subject and
-workspace ownership check. Support verifies it on every individual Team case read or action.
-Team cases require a known case ID. Personal history cannot list all Team cases.
+`OwnerKey` matching Accounts `ProfileSupport:OwnerKey`. Support queries current owner workspace IDs for the signed-in subject and
+fetches only eligible decisions. Support checks ownership again for every individual workspace
+case read, download and action. If the directory is unavailable, workspace decisions stay hidden.
+Maintain a monitored contact for missed notices. Test both current and former owners.
 
 ```sh
 docker compose --profile support up -d --build

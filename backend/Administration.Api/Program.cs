@@ -36,7 +36,7 @@ builder.Services.AddScoped<TeamOwnership>();
 builder.Services.AddHttpClient("support-ownership", http =>
 {
     http.Timeout = TimeSpan.FromSeconds(4);
-    http.MaxResponseContentBufferSize = 1024;
+    http.MaxResponseContentBufferSize = 8192;
 }).RemoveAllLoggers().ConfigurePrimaryHttpMessageHandler(() =>
     new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, UseProxy = false });
 if (support.Enabled && !support.Public)
