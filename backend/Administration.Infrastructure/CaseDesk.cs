@@ -35,7 +35,8 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
                 (specialist.Contains(c.Instance) || !c.Clocks.Any(k => k.Category != "report" &&
                     k.Category != "other" && k.Category != "bug" && k.Category != "appeal")));
         }
-        var queues = settings.Queues.Select(q => q.Id).ToArray();
+        var queues = settings.Queues.Select(q => q.Id)
+            .Concat(viewer.Subject == null || viewer.Key != null ? [] : settings.HistoryOnly).ToArray();
         var active = Loaded.Where(c => c.RedactedAt == null && queues.Contains(c.Instance));
         if (receipt && viewer.Key != null) return active.Where(c => c.AccessHash != null);
         if (viewer.Subject == null) throw Rejection.Unavailable();
@@ -49,7 +50,7 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
         var ticket = await Scoped(v, true).SingleOrDefaultAsync(c => c.Id == id, ct);
         if (ticket == null && !v.Staff && v.Subject != null && v.Key == null && settings.Ownership != null)
         {
-            var queues = settings.Queues.Select(q => q.Id).ToArray();
+            var queues = settings.Queues.Select(q => q.Id).Concat(settings.HistoryOnly).ToArray();
             var team = await db.Cases.Where(c => c.Id == id && queues.Contains(c.Instance) &&
                 c.RedactedAt == null && (c.Restriction == true || c.Appealed) &&
                 c.Owner != null && c.Owner.StartsWith("workspace/")).Select(c => c.Owner).SingleOrDefaultAsync(ct);

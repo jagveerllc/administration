@@ -47,6 +47,7 @@ public sealed class ConsoleFactory : WebApplicationFactory<Program>
             const string prefix = "Support:Queues:0:";
             builder.UseSetting(prefix + "Id", Queue);
             builder.UseSetting(prefix + "Name", "Bulletins");
+            if (Public) builder.UseSetting("Support:HistoryOnly:0", "unlisted");
             if (!Public)
             {
                 if (Membership != null)

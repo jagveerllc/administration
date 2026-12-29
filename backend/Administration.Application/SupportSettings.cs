@@ -15,6 +15,7 @@ public sealed class SupportSettings
     public int? RetentionDays { get; init; }
     public string? MemberClientId { get; init; }
     public string MemberAudience { get; init; } = "support-api";
+    public string[] HistoryOnly { get; init; } = [];
     public CaseQueue[] Queues { get; init; } = [];
     public bool Staff(string subject) => Enabled && !Public && Queues.Any(q => q.Reviewers.Contains(subject));
     public CaseQueue Queue(string instance) => Queues.FirstOrDefault(q => q.Id == instance) ?? throw Rejection.Unavailable();
@@ -60,6 +61,7 @@ public sealed class SupportSettings
                 length >= 32 && keys.Add(Convert.ToHexString(key, 0, length)));
         }
         var ids = new HashSet<string>();
+        Require(HistoryOnly.Length == 0 || Public && MemberClientId != null && HistoryOnly.All(id => Protocol.Id(id) && ids.Add(id)));
         foreach (var q in Queues)
         {
             Require(Protocol.Id(q.Id) && ids.Add(q.Id) && Protocol.Text(q.Name, 100));

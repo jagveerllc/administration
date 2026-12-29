@@ -135,3 +135,8 @@ also reports the oldest pending notice and the number of cases with unacknowledg
 Monitor those fields independently from the site. If delivery stops, a duty reviewer must
 inspect pending work and contact the deputy directly. Exercise the failure path with synthetic
 cases and record time to acknowledgment and visibility changes.
+
+Public registration can include a server-only `Support.HistoryOnly` array of otherwise unlisted
+instance IDs. This requires member sign-in. The intake directory omits them, and opening a new
+case for an unlisted ID is rejected. An authenticated participant can still respond to their existing
+case. This setting does not grant access to the operator desk or authorize a Team member by itself.

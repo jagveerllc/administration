@@ -131,4 +131,25 @@ public sealed class SupportTests
         (await machine.PostAsJsonAsync(path + "/acknowledge", new { epoch, position = 1 })).EnsureSuccessStatusCode();
         Assert.Equal(HttpStatusCode.Conflict, (await machine.PostAsJsonAsync(path + "/acknowledge", new { epoch, position = 2 })).StatusCode);
     }
+
+    [Fact]
+    public async Task Private_services_permit_only_existing_authorized_history()
+    {
+        await using var app = new ConsoleFactory { UseCases = true, Public = true };
+        var guest = app.Connect(null);
+        var member = app.Connect("person", "support-api", "support");
+        Assert.DoesNotContain("unlisted", await guest.GetStringAsync("/api/support/config"));
+        Assert.Equal(HttpStatusCode.NotFound, (await member.PostAsJsonAsync(Public, Request("unlisted"))).StatusCode);
+        var item = new SupportCase
+        {
+            Instance = "unlisted", Kind = "bug", Reference = "private", Applicant = "person", ReceivedAt = DateTime.UtcNow
+        };
+        await using var db = app.Database();
+        db.Add(item);
+        await db.SaveChangesAsync();
+        var path = Public + "/" + item.Id;
+        Assert.Equal(item.Id, (await Case(await member.GetAsync(path))).Id);
+        Assert.Equal(HttpStatusCode.NotFound, (await guest.GetAsync(path)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await app.Connect("other", "support-api", "support").GetAsync(path)).StatusCode);
+    }
 }
