@@ -1,0 +1,7 @@
+# Use an independently reviewed local base with Python 3.11+ and sandboxed /usr/bin/chromium.
+ARG BASE
+FROM ${BASE}
+COPY --chown=65532:65532 --chmod=0444 review.py worker.py /opt/inspection/
+USER 65532:65532
+WORKDIR /tmp
+ENTRYPOINT ["/usr/bin/python3", "-I", "-B", "-c", "import sys; sys.path.insert(0, '/opt/inspection'); import worker; worker.run()"]
