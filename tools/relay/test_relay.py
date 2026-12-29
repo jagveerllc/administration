@@ -128,7 +128,7 @@ class TestRelay(unittest.TestCase):
         self.assertEqual(self.post(Origin="https://example.invalid"), 404)
         self.assertEqual(self.post(**{"Idempotency-Key": str(uuid.uuid4())}), 400)
         for field in ({"topic": "bogus"}, {"revision": True}, {"contact": "hidden@example.invalid"},
-                      {"instance": "missing"}, {"createdAt": "2000-01-01T00:00:00Z"}):
+                      {"instance": "missing"}, {"createdAt": "2099-01-01T00:00:00Z"}):
             self.assertEqual(self.post(self.n | field), 400)
         with ThreadPoolExecutor(4) as pool:
             results = list(pool.map(lambda _: self.post(), range(4)))
@@ -196,6 +196,9 @@ class TestRelay(unittest.TestCase):
             self.assertEqual(mail["To"], data["email"])
             self.assertNotIn(n["caseId"], mail.as_string())
             self.assertNotIn("demo", mail.get_content())
+            self.assertIn("guest", mail.get_content())
+            self.assertIn("case ID and private key from your receipt", mail.get_content())
+            self.assertIn("sign in with your account", mail.get_content())
             with patch("resolver.time.time", return_value=time.time()+301):
                 self.assertEqual(relay.message(self.settings, n)["To"], self.routes["response"])
             path.write_text(path.read_text().replace(audience + "@", "other@"))
@@ -229,11 +232,53 @@ class TestRelay(unittest.TestCase):
         code, attempt = self.store.claim(self.n)
         self.assertIsNone(code)
         self.store.update(self.n["id"], attempt, "preparing", "sent")
-        with patch("relay.time.time", return_value=time.time()+relay.HISTORY+400):
-            self.store.claim(self.n | {"id": str(uuid.uuid4())})
+        after_cleanup = time.time() + relay.HISTORY + 400
+        fresh = self.n | {"id": str(uuid.uuid4()), "createdAt": dt.datetime.fromtimestamp(after_cleanup, dt.UTC).isoformat()}
+        with patch("relay.time.time", return_value=after_cleanup):
+            self.assertEqual(self.store.claim(fresh), (None, 1))
             self.assertNotIn(self.n["id"].encode(), self.store.path.read_bytes())
+            self.assertEqual(self.store.claim(self.n), (400, None))
+            self.assertEqual({row[0]: row[1] for row in self.store.blocked()}[self.n["id"]], "expired")
+
+    def test_day_90_preserves_exact_receipts_and_holds_unconfirmed_dispatches(self):
+        sink = self.sink()
+        self.listen()
+        boundary = dt.datetime.fromisoformat(self.n["createdAt"]).timestamp() + relay.HISTORY
+        unknown = self.n | {"id": str(uuid.uuid4())}
+        uncertain = self.n | {"id": str(uuid.uuid4())}
+        refused = self.n | {"id": str(uuid.uuid4())}
+        with patch("relay.time.time", return_value=boundary - 1):
+            self.assertEqual(self.post(), 204)
+            sink.disconnect = True
+            self.assertEqual(self.post(uncertain), 503)
+            sink.disconnect = False
+            sink.refuse = True
+            self.assertEqual(self.post(refused), 503)
+            sink.refuse = False
+        self.server.shutdown()
+        self.listen()
+        with patch("relay.time.time", return_value=boundary + 1):
+            self.assertEqual(self.post(), 204)
+            self.assertEqual(self.post(self.n | {"revision": 2}), 409)
+            self.assertEqual(self.post(uncertain), 503)
+            self.assertEqual(self.post(refused), 400)
+            before = self.store.blocked()
+            self.assertEqual(self.post(unknown, **{"X-Dispatch-Key": "invalid"}), 404)
+            self.assertEqual(self.store.blocked(), before)
+            self.assertEqual(self.post(unknown), 400)
+            self.assertEqual(self.post(unknown | {"revision": 2}), 409)
+            blocked = {row[0]: row[1:3] for row in self.store.blocked()}
+            self.assertEqual(blocked[unknown["id"]], ("expired", 0))
+            self.assertEqual(blocked[refused["id"]], ("expired", 1))
+            self.assertEqual(blocked[uncertain["id"]], ("uncertain", 1))
             with self.assertRaises(ValueError):
-                relay.notice(json.dumps(self.n).encode(), self.n["id"], self.settings["queues"])
+                self.store.reconcile(unknown["id"], "retry")
+            for event in (unknown, uncertain, refused):
+                self.store.reconcile(event["id"], "sent")
+                self.assertEqual(self.post(event), 204)
+                self.assertEqual(self.post(event | {"revision": 2}), 409)
+        self.assertEqual(len(sink.inbox), 2)
+        self.assertFalse(self.store.blocked())
 
     def test_no_implicit_state_reset(self):
         with self.assertRaises(FileExistsError):

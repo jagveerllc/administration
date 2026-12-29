@@ -17,7 +17,8 @@ python3 -B -m unittest discover -s tools/relay -p 'test_*.py' -v
 The drill creates a temporary TLS certificate, synthetic mailboxes and ephemeral listeners
 on loopback. It exercises authenticated SMTP delivery, concurrent dispatch, restart,
 conflicting IDs, bounded retries, ambiguous delivery, applicant and owner approvals,
-urgent, deputy and specialist routing and receipt expiry. All domains end in `.invalid`.
+urgent, deputy and specialist routing, the day 90 boundary and reconciliation after expiry.
+All domains end in `.invalid`.
 No test needs live credentials, a real mail server or an external connection.
 
 ## Prepare a private deployment
@@ -81,8 +82,9 @@ from browsers and public ingress. Never reuse the dispatch key for SMTP or appro
 
 The relay accepts only the worker's six JSON fields `id`, `caseId`, `instance`, `revision`,
 `topic` and UTC `createdAt`. The notice UUID must equal the idempotency header. Conflicts
-return 409. Invalid fields, unknown queues or topics, notices over 90 days old and clock
-skew over five minutes into the future fail closed. Inventory an older backlog separately
+return 409. Invalid fields, unknown queues or topics and clock skew over five minutes
+into the future fail closed. The relay checks authenticated notices against the ledger
+before applying the 90-day age limit for sending new mail. Inventory an older backlog
 with the duty reviewer before enabling dispatch. Synchronize both clocks.
 
 ## Route and monitor
@@ -110,6 +112,14 @@ the intended audience, verifies authority and address, arranges any required sep
 notice, and records the outcome in the case. Monitor this mailbox against the shortest
 applicable deadline. Its acceptance counts as completed relay transport even when the
 customer has yet to receive a notice.
+
+For both manual follow-up and signed approvals, use the staff-only history in the private
+case desk or `GET /api/cases/{id}`. Match the instance and case ID. Find the exact
+`messages[].revision` from the response notice and confirm that message has
+`author` equal to `operator`. Follow its historical `messages[].audience` value of
+`applicant` or `owner`. Never infer a past audience from `replyAudience`, current case
+state or the latest message. A later appeal may have changed the intended recipient.
+If the record is missing, ambiguous, internal or redacted, stop and escalate privately.
 
 ## Optional approved recipient directory
 
@@ -146,7 +156,8 @@ python3 -B tools/relay/resolver.py /run/private/approvals /run/private/approval.
 
 The signer creates one HMAC-authenticated record for that exact instance, case and revision
 and refuses to overwrite it. The resolver accepts it for five minutes for a response only.
-Recipients receive a generic sign-in prompt without the case ID, case content or portal link.
+The generic prompt directs members to sign in and guests to use the case ID and private
+key on their receipt. The email supplies no case ID, private key, case content or portal link.
 A missing, stale, invalid or unreadable approval routes to the restricted team. A late approval
 cannot trigger another send after acceptance. Remove approvals upon revocation and after the
 window, and clear the input immediately under the agreed retention policy. Use protected
@@ -155,7 +166,8 @@ ephemeral storage and exclude the directory from backups.
 ## Retry and recovery
 
 Administration retains failed deliveries. Each retry reuses the same ID. The relay returns
-204 only after SMTP acceptance and durable receipt commit, or on an identical accepted replay.
+204 after durably recording SMTP acceptance, or on an identical replay of a confirmed
+receipt, including one confirmed by an operator after reconciliation.
 It permits one active claim and up to six automatic attempts. Explicit SMTP refusal or a
 pre-send failure returns 503 with local delays of 30, 60, 120, 240 and 480 seconds before
 another attempt. Network operations have two-second socket timeouts. A worker timeout can
@@ -181,8 +193,24 @@ python3 -B tools/relay/relay.py /var/lib/support-relay reconcile "$NOTICE_ID" re
 ```
 
 Use `sent` only for confirmed acceptance and `retry` only after ruling out prior delivery.
-Escalate unknown results through a separate staffed channel. The ledger contains notice IDs,
-payload digests, states, counts and times. Completed receipts age out after 90 days plus
-five minutes on a later claim. Open receipts remain for reconciliation. Preserve consistent
-ledger backups and verify any gap against the SMTP provider before resuming. Never initialize
-a fresh ledger to bypass a failure.
+Escalate unknown results through a separate staffed channel.
+
+### Notices older than 90 days
+
+An authenticated exact replay of a retained `sent` receipt returns 204 without another
+send. A conflicting payload still returns 409. An ambiguous send remains `uncertain`
+for review. A previously unseen or undelivered old notice enters `expired` with its
+original ID and digest. The relay returns 400 and makes no SMTP attempt.
+
+For `expired`, stop the listener and reconcile the notice ID with the authorized outbox
+record, provider receipts and staff records. If delivery was missed, arrange the required
+manual delivery through a verified channel and document acceptance first. Run the
+`reconcile "$NOTICE_ID" sent` command above only after confirming acceptance.
+The relay refuses `retry` for expired records. Restart the listener so the worker can
+receive 204 for that exact payload. Keep unresolved entries open and escalate them.
+
+The ledger contains notice IDs, payload digests, states, counts and times. Completed
+receipts age out on a later new claim after 90 days plus five minutes without a matching
+acknowledgment. Open receipts remain for reconciliation. Preserve consistent ledger backups
+and verify any gap against the SMTP provider before resuming. Never initialize a fresh
+ledger to bypass a failure.

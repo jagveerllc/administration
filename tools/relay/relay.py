@@ -90,7 +90,8 @@ def notice(raw, key, queues):
     require(n["instance"] in queues and n["topic"] in ROUTES)
     require(TIMESTAMP.fullmatch(n["createdAt"]))
     stamp = dt.datetime.fromisoformat(n["createdAt"]).timestamp()
-    require(time.time() - HISTORY <= stamp <= time.time() + 300)
+    # An old dispatch can still be a replay of a delivered or reconciled notice.
+    require(stamp <= time.time() + 300)
     return n
 
 
@@ -122,10 +123,11 @@ class Receipts:
 
     def claim(self, n):
         digest = hashlib.sha256(json.dumps(n, sort_keys=True).encode()).hexdigest()
-        now = int(time.time())
+        created = dt.datetime.fromisoformat(n["createdAt"]).timestamp()
         with closing(self.open()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            db.execute("DELETE FROM receipt WHERE state='sent' AND changed < ?", (now - HISTORY - 300,))
+            current = time.time()
+            now = int(current)
             row = db.execute("SELECT digest,state,tries,eligible FROM receipt WHERE id=?", (n["id"],)).fetchone()
             tries = 0
             if row:
@@ -133,9 +135,23 @@ class Receipts:
                 if prior != digest:
                     return 409, None
                 if state == "sent":
+                    # Keep a receipt while the authenticated sender is still requesting it.
+                    db.execute("UPDATE receipt SET changed=? WHERE id=?", (now, n["id"]))
                     return 204, None
-                if state == "uncertain" or tries >= MAX_TRIES or now < eligible:
+                if state == "expired":
+                    return 400, None
+                if state == "uncertain" or (state == "preparing" and now < eligible):
                     return 503, None
+            if created < current - HISTORY:
+                # Only authenticated, validated dispatches get here. Pin the original digest
+                # for offline review. An expired notice must never initiate an SMTP attempt.
+                db.execute("INSERT OR REPLACE INTO receipt VALUES (?,?,'expired',?,?,0)",
+                           (n["id"], digest, tries, now))
+                return 400, None
+            if row:
+                if tries >= MAX_TRIES or now < eligible:
+                    return 503, None
+            db.execute("DELETE FROM receipt WHERE state='sent' AND changed < ?", (now - HISTORY - 300,))
             db.execute("INSERT OR REPLACE INTO receipt VALUES (?,?,'preparing',?,?,?)",
                        (n["id"], digest, tries + 1, now, now + 30))
             return None, tries + 1
@@ -158,8 +174,9 @@ class Receipts:
         require(result in ("sent", "retry"))
         with closing(self.open()) as db:
             count = db.execute("""UPDATE receipt SET state=?,tries=0,changed=?,eligible=0
-                WHERE id=? AND state != 'sent' AND (state='uncertain' OR tries>=?)""",
-                (result, int(time.time()), identifier, MAX_TRIES)).rowcount
+                WHERE id=? AND ((state='expired' AND ?='sent') OR
+                (state NOT IN ('sent', 'expired') AND (state='uncertain' OR tries>=?)))""",
+                (result, int(time.time()), identifier, result, MAX_TRIES)).rowcount
             require(count == 1)
 
 
@@ -177,8 +194,9 @@ def message(cfg, n):
     if address(private):
         recipient = private
         mail["Subject"] = "A Support update is available"
-        mail.set_content("Open Support through your usual sign-in to review an update. "
-                         "Do not send personal information by email.")
+        mail.set_content("Open Support to review an update. If you submitted as a guest, use the case ID "
+                         "and private key from your receipt. Otherwise, sign in with your account. "
+                         "Never share your private key or send personal information by email.")
     else:
         mail["Subject"] = "Support " + role + " / " + n["instance"]
         instruction = ("Private follow-up required. Verify the recipient in Support before making contact."
