@@ -4,11 +4,106 @@
   "additionalProperties": false,
   "properties": {
     "image": { "type": "string", "pattern": "^[^\\s]+$" },
-    "registrationSecret": { "type": "string", "minLength": 1 },
-    "migrationSecret": { "type": "string" },
-    "supportSecret": { "type": "string" },
+    "registrationSecret": { "$ref": "#/definitions/name" },
+    "migrationSecret": { "$ref": "#/definitions/optionalName" },
+    "supportSecret": { "$ref": "#/definitions/optionalName" },
     "replicas": { "type": "integer", "minimum": 1 },
-    "resources": { "type": "object" }
+    "resources": { "type": "object" },
+    "hardened": { "type": "boolean" },
+    "migrationOnly": { "type": "boolean" },
+    "ingress": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "operator": { "$ref": "#/definitions/route" },
+        "support": { "$ref": "#/definitions/route" },
+        "internal": { "$ref": "#/definitions/route" }
+      },
+      "required": ["operator", "internal", "support"]
+    },
+    "networkPolicy": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "operatorIngress": { "$ref": "#/definitions/ingressRules" },
+        "supportIngress": { "$ref": "#/definitions/ingressRules" },
+        "probeIngress": { "$ref": "#/definitions/ingressRules" },
+        "dnsEgress": { "$ref": "#/definitions/egressRules" },
+        "databaseEgress": { "$ref": "#/definitions/egressRules" },
+        "operatorEgress": { "$ref": "#/definitions/egressRules" },
+        "supportEgress": { "$ref": "#/definitions/egressRules" }
+      },
+      "required": ["enabled", "operatorIngress", "supportIngress", "probeIngress", "dnsEgress", "databaseEgress", "operatorEgress", "supportEgress"]
+    }
   },
-  "required": ["image", "registrationSecret", "replicas"]
+  "required": ["image", "registrationSecret", "migrationSecret", "supportSecret", "replicas", "hardened", "migrationOnly", "ingress", "networkPolicy"],
+  "definitions": {
+    "name": {
+      "type": "string", "maxLength": 253,
+      "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?([.][a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$"
+    },
+    "optionalName": { "anyOf": [{ "const": "" }, { "$ref": "#/definitions/name" }] },
+    "route": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "host": { "$ref": "#/definitions/optionalName" },
+        "className": { "$ref": "#/definitions/optionalName" },
+        "tlsSecret": { "$ref": "#/definitions/optionalName" },
+        "assets": {
+          "type": "array", "uniqueItems": true, "maxItems": 256,
+          "items": {
+            "type": "string", "maxLength": 255,
+            "pattern": "^/(index[.]html|[a-zA-Z0-9_-]+[.](js|css|svg|ico|png|webmanifest|webp|woff2)|(fonts|media)/([a-zA-Z0-9_-]+/)*[a-zA-Z0-9_-]+([.](woff2|svg|png|webp))?)$"
+          }
+        }
+      },
+      "required": ["enabled", "host", "className", "tlsSecret"]
+    },
+    "selector": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "matchLabels": { "type": "object", "minProperties": 1, "additionalProperties": { "type": "string", "minLength": 1 } }
+      },
+      "required": ["matchLabels"]
+    },
+    "peers": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object", "additionalProperties": false, "minProperties": 1,
+        "properties": {
+          "namespaceSelector": { "$ref": "#/definitions/selector" },
+          "podSelector": { "$ref": "#/definitions/selector" },
+          "ipBlock": {
+            "type": "object", "additionalProperties": false,
+            "properties": { "cidr": { "type": "string", "pattern": "^[0-9A-Fa-f.:]+/[1-9][0-9]{0,2}$" } },
+            "required": ["cidr"]
+          }
+        }
+      }
+    },
+    "ports": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "properties": { "protocol": { "enum": ["TCP", "UDP"] }, "port": { "type": "integer", "minimum": 1, "maximum": 65535 } },
+        "required": ["port"]
+      }
+    },
+    "ingressRules": {
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "properties": { "from": { "$ref": "#/definitions/peers" }, "ports": { "$ref": "#/definitions/ports" } },
+        "required": ["from", "ports"]
+      }
+    },
+    "egressRules": {
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "properties": { "to": { "$ref": "#/definitions/peers" }, "ports": { "$ref": "#/definitions/ports" } },
+        "required": ["to", "ports"]
+      }
+    }
+  }
 }

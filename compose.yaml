@@ -26,10 +26,12 @@ services:
       timeout: 3s
       retries: 15
     volumes: [operations:/var/lib/postgresql/data]
+    networks: [operator_storage, support_storage, migration_storage]
 
   migrate:
     <<: *console
     command: ["migrate"]
+    networks: [migration_storage]
     depends_on:
       database:
         condition: service_healthy
@@ -38,6 +40,7 @@ services:
     <<: *console
     restart: unless-stopped
     ports: ["127.0.0.1:5290:8080"]
+    networks: [operator_storage, private]
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -52,6 +55,7 @@ services:
       - source: support
         target: registration
     ports: ["127.0.0.1:5291:8080"]
+    networks: [support_storage, public]
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -61,5 +65,11 @@ secrets:
     file: ./secrets/support.json
   registration:
     file: ./secrets/registration.json
+networks:
+  operator_storage: {internal: true}
+  support_storage: {internal: true}
+  migration_storage: {internal: true}
+  private: {}
+  public: {}
 volumes:
   operations: {}

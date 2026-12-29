@@ -1,7 +1,4 @@
-{{- if .Values.supportSecret }}
-{{- if or (eq .Values.supportSecret .Values.registrationSecret) (eq .Values.supportSecret .Values.migrationSecret) }}
-{{- fail "Support must have its own registration Secret" }}
-{{- end }}
+{{- if and .Values.supportSecret (not .Values.migrationOnly) }}
 ---
 apiVersion: apps/v1
 kind: Deployment

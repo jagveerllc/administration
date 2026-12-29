@@ -12,3 +12,39 @@ resources:
     memory: 128Mi
   limits:
     memory: 512Mi
+
+# Require an immutable image digest, independent DDL credential and explicit NetworkPolicies.
+hardened: false
+# For a separate bootstrap release only. Runs the schema hook without deploying either server.
+migrationOnly: false
+# Hostnames and TLS certificates are operator-managed. Class names refer to distinct controllers.
+# Supply the exact root asset filenames (including the leading /) for the corresponding built image.
+ingress:
+  operator:
+    enabled: false
+    host: ""
+    className: ""
+    tlsSecret: ""
+    assets: []
+  internal:
+    enabled: false
+    host: ""
+    className: ""
+    tlsSecret: ""
+  support:
+    enabled: false
+    host: ""
+    className: ""
+    tlsSecret: ""
+    assets: []
+
+# Bounded Kubernetes NetworkPolicy rules. No implicit destinations or entire-cluster selectors.
+networkPolicy:
+  enabled: false
+  operatorIngress: []
+  supportIngress: []
+  probeIngress: []
+  dnsEgress: []
+  databaseEgress: []
+  operatorEgress: []
+  supportEgress: []

@@ -16,10 +16,21 @@ containers:
     ports:
       - name: http
         containerPort: 8080
+    startupProbe:
+      httpGet: { path: /health/live, port: http }
+      timeoutSeconds: 3
+      periodSeconds: 3
+      failureThreshold: 30
     readinessProbe:
       httpGet: { path: /health/ready, port: http }
+      timeoutSeconds: 5
+      periodSeconds: 10
+      failureThreshold: 3
     livenessProbe:
       httpGet: { path: /health/live, port: http }
+      timeoutSeconds: 3
+      periodSeconds: 15
+      failureThreshold: 4
     {{- end }}
     securityContext:
       allowPrivilegeEscalation: false

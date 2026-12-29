@@ -1,0 +1,50 @@
+{{- if not .Values.migrationOnly }}
+{{- $routes := .Values.ingress }}
+{{- $shared := and $routes.operator.enabled $routes.internal.enabled (eq $routes.operator.host $routes.internal.host) }}
+{{- range $name := list "operator" "internal" "support" }}
+{{- $route := get $routes $name }}
+{{- if and $route.enabled (not (and $shared (eq $name "internal"))) }}
+{{- $service := $.Release.Name }}
+{{- if eq $name "support" }}{{ $service = printf "%s-support" $.Release.Name }}{{ end }}
+{{- $paths := list }}
+{{- if ne $name "internal" }}
+  {{- $paths = list (list "/" "Exact") (list "/index.html" "Exact") (list "/fonts" "Prefix") (list "/media" "Prefix") }}
+  {{- range $asset := $route.assets }}
+    {{- if and (ne $asset "/index.html") (not (hasPrefix "/fonts/" $asset)) (not (hasPrefix "/media/" $asset)) }}
+      {{- $paths = append $paths (list $asset "Exact") }}
+    {{- end }}
+  {{- end }}
+  {{- if eq $name "operator" }}
+    {{- $paths = concat $paths (list (list "/api/config" "Exact") (list "/api/instances" "Prefix") (list "/api/cases" "Prefix")) }}
+  {{- else }}
+    {{- $paths = append $paths (list "/api/support" "Prefix") }}
+  {{- end }}
+{{- end }}
+{{- if or (eq $name "internal") (and $shared (eq $name "operator")) }}
+  {{- $paths = append $paths (list "/internal/support/v1" "Prefix") }}
+{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $.Release.Name }}-{{ $name }}
+spec:
+  ingressClassName: {{ $route.className | quote }}
+  tls:
+    - hosts: [{{ $route.host | quote }}]
+      secretName: {{ $route.tlsSecret | quote }}
+  rules:
+    - host: {{ $route.host | quote }}
+      http:
+        paths:
+          {{- range $path := $paths }}
+          - path: {{ first $path | quote }}
+            pathType: {{ last $path }}
+            backend:
+              service:
+                name: {{ $service }}
+                port: { number: 8080 }
+          {{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
