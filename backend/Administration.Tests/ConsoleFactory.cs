@@ -29,6 +29,7 @@ public sealed class ConsoleFactory : WebApplicationFactory<Program>
     internal readonly BulletinProvider Provider = new();
 
     public HttpMessageHandler? Membership { get; init; }
+    public HttpMessageHandler? Items { get; init; }
     public bool RequireProcessors { get; init; }
     public bool UseCases { get; init; }
     public bool Public { get; init; }
@@ -73,6 +74,7 @@ public sealed class ConsoleFactory : WebApplicationFactory<Program>
                 builder.UseSetting(prefix + "Custodians:0", "reviewer");
                 builder.UseSetting(prefix + "ServiceKey", MachineKey);
                 builder.UseSetting(prefix + "ItemKinds:0", ItemKind);
+                if (Items != null) builder.UseSetting(prefix + "ItemOrigin", "https://items.example.test");
             }
         }
         for (var i = 0; !Public && i < 2; i++)
@@ -101,6 +103,8 @@ public sealed class ConsoleFactory : WebApplicationFactory<Program>
                 metadata.SigningKeys.Add(new RsaSecurityKey(_rsa) { KeyId = "idp-test" });
                 options.ConfigurationManager = new StaticConfigurationManager<OpenIdConnectConfiguration>(metadata);
             });
+            if (Items != null)
+                services.AddHttpClient("support-items").ConfigurePrimaryHttpMessageHandler(() => Items);
             if (Membership != null)
                 services.AddHttpClient("support-ownership").ConfigurePrimaryHttpMessageHandler(() => Membership);
             services.AddHttpClient(ProviderClient.ClientName).ConfigurePrimaryHttpMessageHandler(() => Provider);

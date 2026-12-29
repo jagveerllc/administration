@@ -73,6 +73,12 @@ public sealed class SupportSettings
                 q.Processors.Distinct().Count() == q.Processors.Length && (!Public || q.Processors.Length == 0));
             Require(Public || q.Reviewers.Length > 0 && q.Reviewers.All(v => Protocol.Text(v, 255)) &&
                 q.Custodians.Concat(q.Specialists).All(q.Reviewers.Contains));
+            if (q.ItemOrigin != null)
+                Require(!Public && q.ServiceKey != null && q.ItemKinds.Length > 0 &&
+                    q.ItemKinds.All(k => k is not ("profile" or "agent")) &&
+                    Uri.TryCreate(q.ItemOrigin, UriKind.Absolute, out var endpoint) &&
+                    endpoint.Scheme == "https" && endpoint.UserInfo.Length == 0 &&
+                    endpoint.GetLeftPart(UriPartial.Authority) == q.ItemOrigin);
             if (q.ServiceKey != null)
             {
                 Require(RegisterHeaderKey(q.ServiceKey) && q.ItemKinds.All(Protocol.Id));
@@ -96,6 +102,7 @@ public sealed class CaseQueue
     public string[] Processors { get; init; } = [];
     public string[] Custodians { get; init; } = [];
     public string[] Specialists { get; init; } = [];
+    public string? ItemOrigin { get; init; }
     public string? ServiceKey { get; init; }
     public string[] ItemKinds { get; init; } = [];
 }

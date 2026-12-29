@@ -39,6 +39,46 @@ public sealed class CaseMaintenanceTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Only_the_current_outstanding_duty_needs_acknowledgement(bool closed)
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var factory = new TestDb(connection);
+        await using var db = factory.CreateDbContext();
+        await db.Database.EnsureCreatedAsync();
+        var clock = new Clock();
+        var at = clock.Now.UtcDateTime.AddHours(-1);
+        var ticket = new SupportCase { Instance = "north", Reference = "notice", Kind = "copyright", ReceivedAt = at };
+        ticket.Route(["copyright"], at);
+        if (closed) ticket.Act(new(Guid.NewGuid(), 1, "dismiss", "Done"), "staff", true, false, at, false);
+        CaseDuties.Apply(ticket, new(Guid.NewGuid(), ticket.Revision, "deadline/notice", "Required") { Deadline = at }, "staff", at);
+        db.Cases.Add(ticket);
+        await db.SaveChangesAsync();
+        using var sink = new Sink();
+        var service = new CaseMaintenance(factory, clock, new() { Queues = [new() { Id = "north" }] }, sink);
+        await service.Process(default);
+        db.ChangeTracker.Clear();
+        ticket = await db.Cases.Include(c => c.Clocks).SingleAsync();
+        Assert.True(await CaseMaintenance.Unacknowledged(db, ["north"]).AnyAsync());
+        Assert.Contains("assign", ticket.Allowed("staff", true, false, at));
+        CaseDuties.Apply(ticket, new(Guid.NewGuid(), ticket.Revision, "complete/notice", "Sent"), "staff", at);
+        CaseDuties.Apply(ticket, new(Guid.NewGuid(), ticket.Revision, "deadline/notice", "New") { Deadline = at.AddDays(1) }, "staff", at);
+        await db.SaveChangesAsync();
+        Assert.False(await CaseMaintenance.Unacknowledged(db, ["north"]).AnyAsync());
+        clock.Now = clock.Now.AddMinutes(10);
+        await service.Process(default);
+        Assert.False(await db.Notices.AnyAsync(n => n.Topic == "deputy"));
+        if (!closed)
+        {
+            ticket.Act(new(Guid.NewGuid(), ticket.Revision, "escalate", "Urgent"), "staff", true, false, at, false);
+            CaseDuties.Apply(ticket, new(Guid.NewGuid(), ticket.Revision, "complete/notice", "Done"), "staff", at);
+            Assert.Equal(at, ticket.DueAt);
+        }
+    }
+
     [Fact]
     public async Task Urgent_and_ordinary_clocks_escalate_independently_and_delivery_is_retried()
     {

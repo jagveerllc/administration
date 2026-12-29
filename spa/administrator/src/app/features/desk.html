@@ -28,6 +28,19 @@
       @if (item.held) {
         <p class="notice notice-warning" i18n>Preservation hold active</p>
       }
+      @if (item.duties?.length) {
+        <h3 class="font-semibold" i18n>Outstanding duties</h3>
+        <ul class="space-y-2">
+          @for (duty of item.duties; track duty.duty) {
+            <li class="grid">
+              <span class="capitalize">{{ duty.duty }}</span>
+              <time class="hint" [attr.datetime]="duty.dueAt"
+                >{{ duty.dueAt | date: 'medium' : 'UTC' }} UTC</time
+              >
+            </li>
+          }
+        </ul>
+      }
       <dl class="grid gap-4 wrap-anywhere">
         <div>
           <dt class="hint" i18n>Priority</dt>

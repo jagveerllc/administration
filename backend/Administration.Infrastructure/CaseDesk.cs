@@ -11,7 +11,7 @@ namespace Administration.Infrastructure;
 public sealed record CasePage(CaseView[] Items, string? NextCursor, bool CanReadCaseHealth);
 public sealed record Viewer(string? Subject, string? Key, bool Staff = false);
 
-public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProvider clock, IJournal audit, TeamOwnership ownership)
+public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProvider clock, IJournal audit, TeamOwnership ownership, ItemVerification? verifier = null)
 {
     private DateTime Now => clock.GetUtcNow().UtcDateTime;
     private IQueryable<SupportCase> Loaded => db.Cases.Include(c => c.History).Include(c => c.Clocks).AsSplitQuery();
@@ -22,7 +22,43 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
     private bool Custody(SupportCase c, Viewer v) => v.Staff && settings.Queue(c.Instance).Custodians.Contains(v.Subject);
     private static bool Owner(SupportCase c, Viewer v) => !v.Staff && c.Owner != null && c.Applicant != v.Subject &&
         (c.Owner == v.Subject || c.Owner.StartsWith("workspace/", StringComparison.Ordinal));
-    private CaseView View(SupportCase c, Viewer v) => c.View(v.Subject, v.Staff, Custody(c, v), Now, Owner(c, v));
+    private CaseView View(SupportCase c, Viewer v)
+    {
+        var view = c.View(v.Subject, v.Staff, Custody(c, v), Now, Owner(c, v));
+        if (!v.Staff) return view;
+        var queue = settings.Queue(c.Instance);
+        var link = CanLink(c, v, queue);
+        return view with
+        {
+            VerifiableKinds = link ? queue.ItemKinds : null,
+            Duties = c.Pending().Select(k => new DutyView(k.Category[5..], k.DueAt)).ToArray(),
+            Actions = (link ? view.Actions.Append("link-item") : view.Actions)
+                .Concat(queue.Specialists.Contains(v.Subject) ? CaseDuties.Steps(c, v.Subject!, Now) : []).ToArray()
+        };
+    }
+
+    private static bool CanLink(SupportCase ticket, Viewer viewer, CaseQueue queue) =>
+        viewer.Staff && queue.ItemOrigin != null && queue.Specialists.Contains(viewer.Subject) &&
+        ticket.Status != "closed" && !ticket.Appealed && ticket.ItemId == null &&
+        ticket.Kind is "report" or "copyright" or "threat" or "child-safety" or "intimate-imagery" &&
+        !ticket.Clocks.Any(c => c.Category is "privacy" or "counter-notice");
+
+    private async Task CheckItem(SupportCase ticket, Viewer viewer, string? kind, string? id, bool bind, CancellationToken ct)
+    {
+        var queue = settings.Queue(ticket.Instance);
+        if (verifier == null || kind == null || id == null || !viewer.Staff ||
+            (bind && !CanLink(ticket, viewer, queue))) throw Rejection.Unavailable();
+        var fact = await verifier.Verify(queue, kind, id, viewer.Subject!, ct);
+        if (fact.Author == ticket.Applicant || fact.Author.StartsWith("workspace/", StringComparison.Ordinal) &&
+            (!await ownership.Independent(viewer.Subject!, fact.Author["workspace/".Length..], ct) ||
+             ticket.Applicant != null && !await ownership.Independent(ticket.Applicant, fact.Author["workspace/".Length..], ct)))
+            throw Rejection.Unavailable();
+        if (!bind && (ticket.Owner != fact.Author || ticket.ItemVersion != fact.Version)) throw SupportCase.Stale();
+        ticket.ItemKind = fact.Kind;
+        ticket.ItemId = fact.ItemId;
+        ticket.ItemVersion = fact.Version;
+        ticket.Owner = fact.Author;
+    }
 
     private IQueryable<SupportCase> Scoped(Viewer viewer, bool receipt, string[]? verifiedTeams = null)
     {
@@ -43,7 +79,7 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
         if (viewer.Subject == null) throw Rejection.Unavailable();
         return active.Where(c => c.Applicant == viewer.Subject ||
             (c.Owner == viewer.Subject && !c.Owner.StartsWith("workspace/") ||
-                verifiedTeams.Contains(c.Owner!)) && (c.Restriction == true || c.Appealed));
+                verifiedTeams.Contains(c.Owner!)) && (c.Restriction == true || c.Appealed || c.History.Any(e => e.Action == "lift-restriction")));
     }
 
     private async Task<SupportCase> Find(Guid id, Viewer v, CancellationToken ct)
@@ -53,7 +89,7 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
         {
             var queues = settings.Queues.Select(q => q.Id).Concat(settings.HistoryOnly).ToArray();
             var team = await db.Cases.Where(c => c.Id == id && queues.Contains(c.Instance) &&
-                c.RedactedAt == null && (c.Restriction == true || c.Appealed) &&
+                c.RedactedAt == null && (c.Restriction == true || c.Appealed || c.History.Any(e => e.Action == "lift-restriction")) &&
                 c.Owner != null && c.Owner.StartsWith("workspace/")).Select(c => c.Owner).SingleOrDefaultAsync(ct);
             if (team != null && await ownership.Owns(v.Subject, team["workspace/".Length..], ct))
                 ticket = await Scoped(v, true, [team]).SingleOrDefaultAsync(c => c.Id == id, ct);
@@ -172,11 +208,13 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
     {
         // A reversal clears only its own ground. The consumer receives the effective state,
         // including other legally separate notices, never an instruction to undo those.
+        var separate = c.History.Any(e => e.Action == "link-item") || c.Clocks.Any(k => k.IsDuty());
         if (!hidden)
             hidden = await db.Cases.AnyAsync(other => other.Id != c.Id && other.Instance == c.Instance &&
                 other.ItemKind == c.ItemKind && other.ItemId == c.ItemId &&
                 (other.Restriction == true || other.Status != "closed" &&
-                    (c.Kind != "report" || c.Appealed || other.ItemVersion != c.ItemVersion) &&
+                    (separate || c.Kind != "report" || c.Appealed || other.ItemVersion != c.ItemVersion ||
+                        other.Clocks.Any(k => k.Category.StartsWith("duty-"))) &&
                     db.Decisions.Where(d => d.CaseId == other.Id).OrderByDescending(d => d.Position)
                         .Select(d => d.Temporary).FirstOrDefault()), ct);
         var head = await db.Heads.SingleOrDefaultAsync(h => h.Instance == c.Instance, ct);
@@ -195,7 +233,7 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
 
     public async Task<CaseView> Act(Guid id, Viewer viewer, CaseAction request, CancellationToken ct)
     {
-        if (request.RequestId == Guid.Empty || !Protocol.Text(request.Message, 2000)) throw Rejection.Invalid();
+        if (request.RequestId == Guid.Empty || !Protocol.Text(request.Action, 80) || !Protocol.Text(request.Message, 2000)) throw Rejection.Invalid();
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var hash = Hash(new { id, request, viewer.Subject, viewer.Staff });
         var prior = await Replay(request.RequestId, hash, ct);
@@ -203,21 +241,44 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
         if (prior != null) return View(ticket, viewer);
         var owner = Owner(ticket, viewer);
         var now = Now;
-        ticket.Act(request, viewer.Subject, viewer.Staff, Custody(ticket, viewer), now, owner);
-        var decision = request.Action is "restrict" or "restore" or "uphold" or "overturn";
+        var linked = ticket.History.Any(e => e.Action == "link-item");
+        var duty = CaseDuties.Handles(request.Action);
+        if (duty)
+        {
+            if (!viewer.Staff || !settings.Queue(ticket.Instance).Specialists.Contains(viewer.Subject))
+                throw Rejection.Unavailable();
+            CaseDuties.Apply(ticket, request, viewer.Subject!, now);
+        }
+        else if (request.Action == "link-item")
+        {
+            if (ticket.Revision != request.Revision) throw SupportCase.Stale();
+            await CheckItem(ticket, viewer, request.ItemKind, request.ItemId, true, ct);
+            ticket.Revision++;
+        }
+        else
+        {
+            if (request.Action == "restrict" && linked)
+                await CheckItem(ticket, viewer, ticket.ItemKind, ticket.ItemId, false, ct);
+            ticket.Act(request, viewer.Subject, viewer.Staff, Custody(ticket, viewer), now, owner);
+        }
+        var decision = request.Action is "restrict" or "restore" or "uphold" or "overturn" or "lift-restriction";
         if (decision && ticket.ItemId != null)
         {
             await Lock("decisions/" + ticket.Instance, ct);
             // Never restrict a stale version. A reviewer can still clear its own temporary
             // ground, with Decide preserving every newer restriction.
-            if (request.Action == "restrict" && ticket.Kind == "report" && await db.Cases.AnyAsync(c => c.Instance == ticket.Instance && c.ItemKind == ticket.ItemKind &&
-                    c.ItemId == ticket.ItemId && c.ItemVersion != ticket.ItemVersion && c.ReceivedAt > ticket.ReceivedAt, ct))
+            // A linked notice was rechecked just now. Its original intake time does not date the version.
+            if (!linked && request.Action == "restrict" && ticket.Kind == "report" && await db.Cases.AnyAsync(c => c.Instance == ticket.Instance && c.ItemKind == ticket.ItemKind &&
+                    c.ItemId == ticket.ItemId && c.ItemVersion != ticket.ItemVersion &&
+                    (c.ReceivedAt > ticket.ReceivedAt || c.History.Any(e => e.Action == "link-item" && e.At > ticket.ReceivedAt)), ct))
                 throw SupportCase.Stale();
             await Decide(ticket, ticket.Restriction!.Value, false, ct);
             // A single item decision resolves matching ordinary reports. Keep legal submissions independent.
-            var related = ticket.Kind != "report" || ticket.Appealed ? [] : await Loaded.Where(c => c.Id != ticket.Id && c.Instance == ticket.Instance &&
+            var related = duty || linked || ticket.Clocks.Any(k => k.IsDuty()) || ticket.Kind != "report" || ticket.Appealed ? [] : await Loaded.Where(c => c.Id != ticket.Id && c.Instance == ticket.Instance &&
                 c.ItemKind == ticket.ItemKind && c.ItemId == ticket.ItemId && c.ItemVersion == ticket.ItemVersion &&
-                c.Kind == "report" && c.Status != "closed" && !c.Appealed).ToListAsync(ct);
+                c.Kind == "report" && c.Status != "closed" && !c.Appealed &&
+                !c.History.Any(e => e.Action == "link-item") &&
+                !c.Clocks.Any(k => k.Category.StartsWith("duty-"))).ToListAsync(ct);
             if (related.Any(sibling => sibling.Applicant == viewer.Subject || sibling.Owner != ticket.Owner))
                 throw new Rejection(403, "case-conflict", "An independent reviewer must resolve related reports.");
             foreach (var sibling in related)
@@ -235,14 +296,20 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
         }
         var audience = request.Action switch
         {
-            "note" or "hold" or "release" or "assign" or "escalate" or "verify" => "internal",
+            _ when duty && !decision => "internal",
+            "link-item" or "note" or "hold" or "release" or "assign" or "escalate" or "verify" => "internal",
             _ when request.Action.StartsWith("confirm/", StringComparison.Ordinal) ||
                 request.Action.StartsWith("failed/", StringComparison.Ordinal) => "internal",
+            "restore" => "applicant",
             _ when owner || viewer.Staff && (decision || ticket.Appealed) && ticket.ItemId != null => "owner",
             _ => "applicant"
         };
         var action = request.Action;
         var message = request.Message;
+        if (duty && !decision)
+            message = action + (request.Deadline is { } deadline ? $" {deadline.UtcDateTime:O}" : "") + " — " + message;
+        if (action == "link-item")
+            message = $"Verified {ticket.ItemKind}/{ticket.ItemId}, version {ticket.ItemVersion}. " + message;
         if (action == "correct-contact") message = "Contact address updated.";
         if (action == "verify" && settings.Queue(ticket.Instance).Processors is { Length: > 0 } processors)
         {
@@ -278,6 +345,7 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
         var urgent = input.Category is "unsafe" or "illegal" or "malware";
         var details = input.Category + " " + input.Reason + "\n" + input.Summary;
         var same = db.Cases.Where(c => c.Instance == queue.Id && c.ItemKind == input.Kind &&
+            !c.History.Any(e => e.Action == "link-item") &&
             c.ItemId == input.ItemId && c.ItemVersion == input.Version);
         // Conflicting owners on equivalent open reports would prevent every reviewer from
         // resolving the group. Require the product to reconcile the authoritative version.

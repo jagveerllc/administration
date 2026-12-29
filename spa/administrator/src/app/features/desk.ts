@@ -25,6 +25,16 @@ interface StaffCase extends Case {
 
 const actions: CaseAction[] = [
   {
+    id: 'link-item',
+    name: $localize`Verify and link item`,
+    hint: $localize`Check the product item against the original complaint. Explain your match. Linking alone leaves visibility unchanged.`,
+  },
+  {
+    id: 'lift-restriction',
+    name: $localize`Approve restoration`,
+    hint: $localize`Review the proposal and confirm no blocking notice or order. Explain the remedy to the owner. Other restrictions remain in force.`,
+  },
+  {
     id: 'assign',
     name: $localize`Assign to me`,
     hint: $localize`Explain why you are taking responsibility for this case.`,
@@ -67,7 +77,7 @@ const actions: CaseAction[] = [
   {
     id: 'restore',
     name: $localize`Restore access`,
-    hint: $localize`Explain why this restriction can be removed. Check for other applicable restrictions first.`,
+    hint: $localize`Explain the outcome to the applicant. Omit private details. Check for other applicable restrictions first.`,
   },
   {
     id: 'resolve',
@@ -106,6 +116,24 @@ export class Desk {
     return [
       ...actions,
       ...steps.flatMap((id): CaseAction[] => {
+        if (id.startsWith('deadline/') && steps.find((s) => s.startsWith('deadline/')) === id)
+          return [
+            {
+              id,
+              name: $localize`Record deadline`,
+              hint: $localize`Record the authority and expected action. For restoration enter the earliest approved time for independent review. No automatic restoration occurs.`,
+            },
+          ];
+        if (id.startsWith('complete/')) {
+          const duty = id.slice(9);
+          return [
+            {
+              id,
+              name: $localize`Close ${duty} task`,
+              hint: $localize`Record the outcome and evidence reference. Closing a task leaves any restriction in place.`,
+            },
+          ];
+        }
         const match = /^(confirm|failed)\/([a-z][a-z0-9-]{0,62})$/.exec(id);
         if (!match) return [];
         const name = match[2];
@@ -147,7 +175,7 @@ export class Desk {
   }
 
   protected pastDue(item: StaffCase) {
-    return item.status !== 'closed' && !!item.dueAt && Date.parse(item.dueAt) < Date.now();
+    return !!item.dueAt && Date.parse(item.dueAt) < Date.now();
   }
 
   private async request<T>(suffix: string, params: Record<string, string> = {}, body?: CaseChange) {
@@ -229,11 +257,7 @@ export class Desk {
   }
 
   protected readonly send = (id: string, body: CaseChange) => {
-    if (
-      !caseId(id) ||
-      id !== this.active()?.id ||
-      !this.actions().some((a) => a.id === body.action)
-    )
+    if (!caseId(id) || id !== this.active()?.id || !this.active()?.actions.includes(body.action))
       throw new Error();
     return this.request<StaffCase>('/' + id + '/actions', {}, body);
   };

@@ -32,6 +32,13 @@ export class Thread {
         (this.staff() && m.author === 'internal')
     )
   );
+  protected readonly targetKind = signal('');
+  protected readonly targetId = signal('');
+  protected readonly duty = signal('');
+  protected readonly deadline = signal('');
+  protected readonly deadlines = computed(() =>
+    this.record().actions.filter((id) => id.startsWith('deadline/'))
+  );
   protected readonly action = signal<CaseAction | null>(null);
   protected readonly message = signal('');
   protected readonly busy = signal(false);
@@ -42,6 +49,10 @@ export class Thread {
   protected choose(action: CaseAction | null) {
     if (this.busy() || this.pending()) return;
     this.action.set(action);
+    this.targetKind.set(this.record().verifiableKinds?.[0] ?? '');
+    this.targetId.set('');
+    this.deadline.set('');
+    this.duty.set(this.deadlines()[0] ?? '');
     this.message.set('');
     this.saved.set(false);
     this.failure.set(null);
@@ -61,9 +72,23 @@ export class Thread {
       this.failure() === 'sign-in'
     )
       return;
+    const linking = this.staff() && action.id === 'link-item';
+    const scheduling = this.staff() && action.id.startsWith('deadline/');
+    const due = new Date(this.deadline());
+    if (
+      !this.pending() &&
+      ((scheduling &&
+        (!this.deadlines().includes(this.duty()) || !Number.isFinite(due.getTime()))) ||
+        (linking && (!this.targetKind() || !this.targetId().trim())))
+    )
+      return;
     const command = this.pending() ?? {
       requestId: crypto.randomUUID(),
-      action: action.id,
+      action: scheduling ? this.duty() : action.id,
+      ...(scheduling ? { deadline: due.toISOString() } : {}),
+      ...(linking
+        ? { itemKind: this.targetKind(), itemId: this.targetId().trim().toLowerCase() }
+        : {}),
       revision,
       message,
     };

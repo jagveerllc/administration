@@ -455,6 +455,74 @@ describe('Operator console', () => {
     expect(root.textContent).not.toContain('Queue health');
   });
 
+  it('checks the typed product ID separately and sends duty deadlines in UTC', async () => {
+    session.config.set({ casesEnabled: true });
+    await list();
+    await click('Cases');
+    const id = '12345678-0000-4000-8000-abc123abc123';
+    const target = '9514d060-0123-4000-baba-000000000a01';
+    const record = {
+      id,
+      kind: 'report',
+      status: 'new',
+      instance: 'east',
+      categories: ['report'],
+      revision: 1,
+      messages: [],
+      receivedAt: new Date().toISOString(),
+      actions: ['link-item', 'deadline/notice'],
+      verifiableKinds: ['title'],
+      priority: 'routine',
+      held: false,
+      reference: 'a user supplied URL',
+    };
+    http.expectOne('/api/cases').flush({ items: [record] });
+    await render();
+    await click('Report content');
+    http.expectOne('/api/cases/' + id).flush(record);
+    await render();
+    await click('Verify and link item');
+    expect((root.querySelector('#item-id') as HTMLInputElement).value).toBe('');
+    input('#item-id', target.toUpperCase());
+    input('#message', 'Matched');
+    await render();
+    await click('Confirm');
+    const path = '/api/cases/' + id + '/actions';
+    const link = http.expectOne(path);
+    expect(link.request.body).toMatchObject({
+      itemKind: 'title',
+      itemId: target,
+      revision: 1,
+      action: 'link-item',
+    });
+    link.flush({ ...record, revision: 2, actions: ['deadline/notice', 'deadline/restoration'] });
+    await render();
+    await click('Record deadline');
+    const duty = root.querySelector<HTMLSelectElement>('#duty')!;
+    duty.value = 'deadline/restoration';
+    duty.dispatchEvent(new Event('change', { bubbles: true }));
+    const when = '2030-01-01T12:00';
+    input('#due', when);
+    input('#message', 'Approved by counsel');
+    await render();
+    await click('Confirm');
+    const due = http.expectOne(path);
+    expect(due.request.body).toMatchObject({
+      action: 'deadline/restoration',
+      deadline: new Date(when).toISOString(),
+      revision: 2,
+    });
+    expect(due.request.body.itemId).toBeUndefined();
+    due.flush({
+      ...record,
+      revision: 3,
+      actions: ['complete/restoration'],
+      duties: [{ duty: 'restoration', dueAt: new Date(when).toISOString() }],
+    });
+    await render();
+    expect(root.textContent).toContain('Outstanding duties');
+  });
+
   it('loads only authorized cases and refreshes on a stale revision', async () => {
     session.config.set({ casesEnabled: true });
     await list();

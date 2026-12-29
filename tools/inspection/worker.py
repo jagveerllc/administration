@@ -1,4 +1,6 @@
 """Container entry point. Do not import a host browser or serve content outside the isolated network."""
+import base64
+import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
 from pathlib import Path
@@ -15,9 +17,11 @@ TYPES = {"js": "text/javascript", "mjs": "text/javascript", "css": "text/css", "
 
 
 def page(viewer, game):
-    policy = (f"default-src 'none'; frame-src {game}; base-uri 'none'; form-action 'none'; "
+    css = "body,iframe{display:block;margin:0;border:0;overflow:hidden}"
+    digest = base64.b64encode(hashlib.sha256(css.encode("ascii")).digest()).decode("ascii")
+    policy = (f"style-src 'sha256-{digest}'; default-src 'none'; frame-src {game}; base-uri 'none'; form-action 'none'; "
               "frame-ancestors 'none'; object-src 'none'")
-    body = (f'<!doctype html><title>Isolated review</title><iframe width="800" height="600" '
+    body = (f'<!doctype html><title>Isolated review</title><style>{css}</style><iframe width="800" height="600" '
             f'sandbox="allow-scripts" referrerpolicy="no-referrer" src="{game}/index.html"></iframe>')
     inner = (f"sandbox allow-scripts; default-src 'none'; base-uri 'none'; frame-ancestors {viewer}; "
              f"script-src {game} 'unsafe-inline'; style-src {game} 'unsafe-inline'; img-src {game} data:; "

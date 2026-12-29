@@ -1,12 +1,14 @@
 # Contributing
 
-Use .NET 10, Node 22.22.3+ or 24.15+, npm and Python 3. Run these checks from a clean checkout.
+Use .NET 10, Node 22.22.3+ or 24.15+, npm Python 3.11+ and OpenSSL. Run these checks from a clean checkout.
 
 ```sh
 dotnet restore backend/Administration.slnx --locked-mode
 dotnet test backend/Administration.slnx --no-restore
 node --test examples/bulletin.test.mjs
 python3 -B -m unittest discover -s identity
+python3 -I -B -m unittest discover -s tools/relay
+python3 -I -B -m unittest discover -s tools/inspection
 cd spa/administrator
 npm ci
 npm run typecheck

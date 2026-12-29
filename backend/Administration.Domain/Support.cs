@@ -3,13 +3,32 @@ namespace Administration.Domain;
 // Public requests never choose an authoritative item ID or an enforcement state.
 public sealed record Intake(string Instance, string Kind, string? Reference, string Details, string? Contact,
     bool Representative, Guid RequestId, string AccessKey, string[]? Categories = null);
-public sealed record CaseAction(Guid RequestId, int Revision, string Action, string Message);
+public sealed record CaseAction(Guid RequestId, int Revision, string Action, string Message)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ItemKind { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ItemId { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? Deadline { get; init; }
+}
+public sealed record DutyView(string Duty, DateTime DueAt);
 public sealed record ProductNotice(Guid RequestId, string Reporter, string Category, string? Reason,
     string Kind, string ItemId, string Version, string Author, bool MembershipChecked, string? Summary);
-public sealed record MessageView(string Author, string Message, DateTime At);
+public sealed record MessageView(string Author, string Message, DateTime At)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Audience { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? Revision { get; init; }
+}
 public sealed record CaseView(Guid Id, string Instance, string Kind, string Reference, string Status, int Revision,
     DateTime ReceivedAt, DateTime? DueAt, string[] Actions, MessageView[] Messages, string[] Categories,
-    bool? Held, string? Assignee, string? Contact, bool? Representative, string? Priority, string? ReplyAudience);
+    bool? Held, string? Assignee, string? Contact, bool? Representative, string? Priority, string? ReplyAudience)
+{
+    public string[]? VerifiableKinds { get; init; }
+    public DutyView[]? Duties { get; init; }
+}
 
 public sealed class SupportCase
 {
@@ -21,9 +40,9 @@ public sealed class SupportCase
     public string? Applicant { get; set; }
     public string? AccessHash { get; set; }
     public bool Representative { get; init; }
-    public string? ItemKind { get; init; }
-    public string? ItemId { get; init; }
-    public string? ItemVersion { get; init; }
+    public string? ItemKind { get; set; }
+    public string? ItemId { get; set; }
+    public string? ItemVersion { get; set; }
     public string? Owner { get; set; }
     public int Revision { get; set; } = 1;
     public required DateTime ReceivedAt { get; init; }
@@ -93,7 +112,7 @@ public sealed class SupportCase
             if (!owner && !Appealed && Status != "closed" && ItemId == null && Kind == "privacy" && !Verified)
             {
                 actions.Add("correct-contact");
-                if (Clocks.All(c => c.Category == "privacy")) actions.Add("withdraw");
+                if (Clocks.Where(c => !c.IsDuty()).All(c => c.Category == "privacy")) actions.Add("withdraw");
             }
             if (Status == "closed" && !Appealed && !History.Any(e => e.Action == "withdraw") && ClosedAt > now.AddDays(-30) &&
                 (owner ? Restriction == true : ItemId == null && Kind is "privacy" or "report"))
@@ -103,7 +122,11 @@ public sealed class SupportCase
         if (Applicant == subject || Owner == subject || Appealed && DecidedBy == subject) return [];
         if (custody) actions.Add(Held ? "release" : "hold");
         actions.Add("note");
-        if (Status == "closed") return actions.ToArray();
+        if (Status == "closed")
+        {
+            if (this.Pending().Any()) actions.Add("assign");
+            return actions.ToArray();
+        }
         actions.AddRange(["assign", "reply", "escalate"]);
         if (Status == "appealed") actions.AddRange(["uphold", "overturn"]);
         else
@@ -139,7 +162,8 @@ public sealed class SupportCase
                 Status = "closed";
                 ClosedAt = now;
                 DueAt = null;
-                foreach (var clock in Clocks.Where(c => c.ClosedAt == null)) clock.ClosedAt = now;
+                foreach (var clock in Clocks.Where(c => c.ClosedAt == null && !c.IsDuty())) clock.ClosedAt = now;
+                this.RecomputeDeadline();
                 break;
             case "assign":
                 Assignee = subject;
@@ -152,6 +176,9 @@ public sealed class SupportCase
             case "escalate":
                 if (Status != "appealed") Status = "escalated";
                 Priority = "urgent";
+                // Preserve the urgent triage deadline if another task is added or completed.
+                var triage = Clocks.Where(k => !k.IsDuty() && k.ClosedAt == null).MinBy(k => k.DueAt);
+                if (triage != null && triage.DueAt > now) triage.DueAt = now;
                 DueAt = DueAt < now ? DueAt : now;
                 break;
             case "appeal":
@@ -161,6 +188,7 @@ public sealed class SupportCase
                 DueAt = now.AddDays(1);
                 ClosedAt = null;
                 Clocks.Add(new CaseClock { Category = "appeal", DueAt = DueAt.Value });
+                this.RecomputeDeadline();
                 break;
             case "restrict": case "restore": case "resolve": case "dismiss": case "uphold": case "overturn":
                 if (request.Action is "restrict" or "restore") Restriction = request.Action == "restrict";
@@ -169,7 +197,8 @@ public sealed class SupportCase
                 Status = "closed";
                 ClosedAt = now;
                 DueAt = null;
-                foreach (var clock in Clocks.Where(c => c.ClosedAt == null)) clock.ClosedAt = now;
+                foreach (var clock in Clocks.Where(c => c.ClosedAt == null && !c.IsDuty())) clock.ClosedAt = now;
+                this.RecomputeDeadline();
                 break;
         }
         Revision++;
@@ -181,14 +210,15 @@ public sealed class SupportCase
     {
         var visible = History.Where(e => staff || (owner ? e.Audience == "owner" : e.Audience == "applicant"))
             .OrderBy(e => e.Revision).Select(e => new MessageView(
-                e.Audience == "internal" ? "internal" : e.Staff ? "operator" : "applicant", e.Message, e.At));
+                e.Audience == "internal" ? "internal" : e.Staff ? "operator" : "applicant", e.Message, e.At)
+            { Audience = staff ? e.Audience : null, Revision = staff ? e.Revision : null });
         // An owner's appeal is a separate conversation from the reporter's closed submission.
         var original = !staff && !owner && ItemId != null && Appealed;
         var revision = original ? History.Where(e => e.Action is "restrict" or "restore")
             .Select(e => e.Revision).DefaultIfEmpty(1).Min() : Revision;
-        return new(Id, Instance, Kind, Reference, original ? "closed" : Status, revision, ReceivedAt, original ? null : DueAt,
+        return new(Id, Instance, Kind, owner ? ItemKind + "/" + ItemId : Reference, original ? "closed" : Status, revision, ReceivedAt, original ? null : staff ? DueAt : Clocks.Where(c => !c.IsDuty() && c.ClosedAt == null).Min(c => (DateTime?)c.DueAt),
             Allowed(subject, staff, custody, now, owner), visible.ToArray(),
-            Clocks.Where(c => !original || c.Category != "appeal").Select(c => c.Category).Order().ToArray(), staff ? Held : null, staff ? Assignee : null,
+            Clocks.Where(c => !c.IsDuty() && (!original || c.Category != "appeal")).Select(c => c.Category).Order().ToArray(), staff ? Held : null, staff ? Assignee : null,
             staff ? Contact : null, staff ? Representative : null, staff ? Priority : null, staff ? Appealed && ItemId != null ? "owner" : "applicant" : null);
     }
 }

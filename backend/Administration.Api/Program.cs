@@ -41,6 +41,13 @@ builder.Services.AddHttpClient("support-ownership", http =>
     new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, UseProxy = false });
 if (support.Enabled && !support.Public)
 {
+    builder.Services.AddSingleton<ItemVerification>();
+    builder.Services.AddHttpClient("support-items", http =>
+    {
+        http.Timeout = TimeSpan.FromSeconds(6);
+        http.MaxResponseContentBufferSize = 4096;
+    }).RemoveAllLoggers().ConfigurePrimaryHttpMessageHandler(() =>
+        new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, UseProxy = false });
     builder.Services.AddSingleton<CaseMaintenance>();
     builder.Services.AddHostedService<CaseWorker>();
     builder.Services.AddHttpClient("support-dispatch", http =>

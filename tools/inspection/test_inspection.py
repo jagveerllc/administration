@@ -120,6 +120,8 @@ class Inspection(unittest.TestCase):
         parent, child = "http://127.0.0.1:14000", "http://127.0.0.2:15000"
         policy, body, csp = worker.page(parent, child)
         self.assertIn("frame-src " + child, policy)
+        self.assertIn("style-src 'sha256-", policy)
+        self.assertIn(b"margin:0;border:0;overflow:hidden", body)
         self.assertIn(b'sandbox="allow-scripts"', body)
         self.assertNotIn(b"allow-same-origin", body)
         self.assertIn("frame-ancestors " + parent, csp)

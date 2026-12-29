@@ -10,6 +10,8 @@ Support handles guest receipts, member history, private replies, case review and
 chooses which queues and services to connect. Existing services continue to work before cutover.
 
 - [Configure Support, urgent notices, case access and decisions](docs/support.md)
+- [Deliver case notifications through a private relay](docs/relay.md)
+- [Inspect approved material in isolation](docs/inspection.md)
 - [Rehearse incident response and measure moderation quality](docs/response.md)
 - [Migrate legacy item decisions](docs/migration.md) · [Preserve evidence offline](docs/evidence.md)
 - [Run the console with Compose or Helm](docs/self-hosting.md)

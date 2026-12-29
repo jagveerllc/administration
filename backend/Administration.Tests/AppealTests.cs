@@ -156,6 +156,10 @@ public sealed class AppealTests
         await using var db = app.Database();
         var events = await db.Decisions.Where(d => d.Instance == queue).OrderBy(d => d.Position).Select(d => d.Hidden).ToListAsync();
         Assert.Equal([true, true, newerBlock], events);
+        var initial = await db.Cases.Include(c => c.History).SingleAsync(c => c.Id == original);
+        var applicant = initial.View(queue + "one", false, false, DateTime.UtcNow);
+        Assert.Equal("Reviewed version", applicant.Messages.Last().Message);
+        Assert.Empty(initial.View("author", false, false, DateTime.UtcNow, true).Messages);
         Assert.False(await db.Cases.AnyAsync(c => c.Instance == queue && c.Status != "closed"));
     }
 }

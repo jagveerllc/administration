@@ -32,6 +32,8 @@ jobs:
         run: |
           node --test examples/bulletin.test.mjs tools/legacy-items/mapping.test.mjs tools/evidence/evidence.test.mjs
           python3 -B -m unittest discover -s identity
+          python3 -I -B -m unittest discover -s tools/relay
+          python3 -I -B -m unittest discover -s tools/inspection
       - name: Test API on PostgreSQL
         env:
           ADMINISTRATION_TEST_POSTGRES: Host=127.0.0.1;Database=operations;Username=postgres;Password=ephemeral

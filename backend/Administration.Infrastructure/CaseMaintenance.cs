@@ -9,10 +9,12 @@ public sealed class CaseMaintenance(IDbContextFactory<OperationsDb> factory, Tim
     IHttpClientFactory clients)
 {
     // Transport success is not a human acknowledgement. A reviewer must take responsibility
-    // after the alert. Closing the case also ends escalation.
+    // after the alert. A duty can remain open after the decision.
     public static IQueryable<WorkNotice> Unacknowledged(OperationsDb db, string[] queues) =>
         db.Notices.Where(n => queues.Contains(n.Instance) && (n.Topic == "urgent" || n.Topic.StartsWith("overdue-")) &&
-            db.Cases.Any(c => c.Id == n.CaseId && c.Status != "closed") &&
+            db.Cases.Any(c => c.Id == n.CaseId && (n.Topic.StartsWith("overdue-duty-")
+                ? c.Clocks.Any(k => k.ClosedAt == null && k.AlertedAt == n.CreatedAt && "overdue-" + k.Category == n.Topic)
+                : c.Status != "closed")) &&
             !db.Entries.Any(e => e.CaseId == n.CaseId && e.Revision > n.Revision && e.Staff && e.Action == "assign"));
 
     public async Task Process(CancellationToken ct)
@@ -42,7 +44,7 @@ public sealed class CaseMaintenance(IDbContextFactory<OperationsDb> factory, Tim
         {
             ticket.Revision++;
             ticket.Priority = "urgent";
-            if (!ticket.Appealed) ticket.Status = "escalated";
+            if (!ticket.Appealed && ticket.Status != "closed") ticket.Status = "escalated";
             foreach (var item in ticket.Clocks.Where(k => k.DueAt <= now && k.ClosedAt == null && k.AlertedAt == null))
             {
                 item.AlertedAt = now;
@@ -69,6 +71,7 @@ public sealed class CaseMaintenance(IDbContextFactory<OperationsDb> factory, Tim
             var cutoff = now.AddDays(-days);
             var expired = await db.Cases.Include(c => c.History)
                 .Where(c => queues.Contains(c.Instance) && c.Status == "closed" && c.ClosedAt < cutoff && c.RedactedAt == null && !c.Held &&
+                    !c.Clocks.Any(k => k.ClosedAt == null) &&
                     !db.Notices.Any(n => n.CaseId == c.Id && n.DeliveredAt == null))
                 .OrderBy(c => c.ClosedAt).Take(50).ToArrayAsync(ct);
             foreach (var ticket in expired)

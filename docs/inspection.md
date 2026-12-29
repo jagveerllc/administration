@@ -97,3 +97,8 @@ python3 -I -B -m unittest discover -s tools/inspection
 These tests exercise parsing, bounded previews, static confinement checks and refusal behavior without
 starting a browser or container. Rehearse the actual image and isolation on the target VM before enabling
 first-frame capture.
+
+During the isolated smoke test, use a synthetic 800 × 600 page with a solid white
+20-pixel border on black, no page margin and a marker in each corner. Check all
+four edges and markers in the captured luminance frame. Reject a candidate image
+that clips a marker or shows browser or viewer margins.

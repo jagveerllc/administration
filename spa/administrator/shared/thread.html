@@ -52,6 +52,11 @@
                 }
               }
             </span>
+            @if (staff() && entry.revision && entry.audience) {
+              <span class="text-xs text-fg-3" i18n
+                >Revision {{ entry.revision }} · {{ entry.audience }}</span
+              >
+            }
             <time class="text-xs text-fg-3" [attr.datetime]="entry.at">{{
               entry.at | date: 'medium'
             }}</time>
@@ -77,6 +82,60 @@
             {{ selected.hint }}
           }
         </p>
+        @if (staff() && selected.id === 'link-item') {
+          <label class="label" for="kind" i18n>Product item type</label>
+          <select
+            id="kind"
+            class="select mb-3"
+            name="kind"
+            [(ngModel)]="targetKind"
+            [disabled]="!!pending()"
+            required
+          >
+            @for (type of item.verifiableKinds; track type) {
+              <option [value]="type">{{ type }}</option>
+            }
+          </select>
+          <label class="label" for="item-id" i18n>Product item ID</label>
+          <input
+            id="item-id"
+            name="itemId"
+            class="input mb-3"
+            [(ngModel)]="targetId"
+            [disabled]="!!pending()"
+            required
+            maxlength="36"
+            autocomplete="off"
+          />
+        }
+        @if (staff() && selected.id.startsWith('deadline/')) {
+          <label class="label" for="duty" i18n>Required action</label>
+          <select
+            id="duty"
+            name="duty"
+            class="select mb-3"
+            [(ngModel)]="duty"
+            [disabled]="!!pending()"
+            required
+          >
+            @for (step of deadlines(); track step) {
+              <option [value]="step">{{ step.slice(9) }}</option>
+            }
+          </select>
+          <label class="label" for="due" i18n>Deadline in your local time</label>
+          <input
+            id="due"
+            name="due"
+            class="input mb-2"
+            type="datetime-local"
+            [(ngModel)]="deadline"
+            [disabled]="!!pending()"
+            required
+          />
+          @if (deadline()) {
+            <p class="hint mb-3">{{ deadline() | date: 'medium' : 'UTC' }} UTC</p>
+          }
+        }
         <textarea
           class="textarea"
           rows="5"

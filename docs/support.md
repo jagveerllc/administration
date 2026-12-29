@@ -164,3 +164,35 @@ category from the same person on an open ordinary case records the additional de
 the triage target to at most 15 minutes and sends another urgent alert. Repeating that category
 does not page staff or add another vote. Send further details through the existing ticket.
 Copyright notices remain independent. A new report cannot modify an owner's pending appeal.
+
+## Connecting a notice to an item
+
+By default a public or guest reference is only text. A specialist can link an eligible open report,
+copyright, safety or threat case to an item on its own product. Add an exact private HTTPS
+`ItemOrigin` (scheme and host, no trailing slash), the allowed `ItemKinds` and a distinct
+`ServiceKey` to that entry in the operator's `Support.Queues`. Do not expose this endpoint or key on
+the public process. Limit network access to registered services. Use a separate queue for identities.
+
+Select **Link item**, choose a registered kind and enter the canonical UUID from an independently
+verified source. The private product route `POST /internal/support/v1/{instance}/verify-item` checks
+the reviewer and returns the current author and version. A restriction requires a second lookup.
+If ownership or version changed, investigate and obtain a current case. The linked notice contributes
+no automatic reporter vote. The owner can see the item identifier and messages intended for them.
+Use a staff note for confidential details. Never paste reporter contact information into an owner reply.
+
+## Tracking separate obligations
+
+Specialists can enter an absolute due time and the reason for a notice, removal, copies search,
+filing, preservation, rights request or proposed restoration. Use the approved legal calendar and
+record the evidence reference. The UI converts the reviewer's local time to UTC. The earliest open
+task drives the queue, including after a content decision. A completed task records staff
+attestation. It does not send a statutory filing, establish a preservation hold, or change visibility.
+Track the actual work separately, including the custody action, affected copies, required external
+delivery, exceptions and confirmation. Follow [response procedures](response.md) and the
+[relay guide](relay.md) for escalation and missed deliveries.
+
+For a closed restriction the proposal date is the earliest permitted restoration. No timer publishes
+content. A different specialist who did not make the restriction must check the evidence and choose
+the lift action after that date. A hold or intervening appeal invalidates the proposal. Close the stale
+task with an explanation and reassess before proposing again. Other independent grounds continue
+to apply. Confirm the product has consumed the decision before telling the owner it is visible.

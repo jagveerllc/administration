@@ -4,6 +4,8 @@ export interface Service {
 }
 
 export interface Case {
+  verifiableKinds?: string[] | null;
+  duties?: { duty: string; dueAt: string }[] | null;
   replyAudience?: 'owner' | 'applicant' | null;
   id: string;
   instance: string;
@@ -15,10 +17,13 @@ export interface Case {
   receivedAt: string;
   dueAt: string | null;
   actions: string[];
-  messages: { author: string; message: string; at: string }[];
+  messages: { author: string; message: string; at: string; audience?: string; revision?: number }[];
 }
 
 export interface CaseChange {
+  itemKind?: string;
+  itemId?: string;
+  deadline?: string;
   revision: number;
   requestId: string;
   action: string;
