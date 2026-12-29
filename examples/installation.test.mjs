@@ -4,6 +4,9 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { generateKeyPairSync, randomBytes, randomUUID, sign } from 'node:crypto';
 import { once } from 'node:events';
+import { mkdtemp, symlink, rm, readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
 import { bulletin } from './bulletin.mjs';
@@ -44,7 +47,16 @@ test('one console manages two boards, applies a change once and retires a board'
     const north = await board('north', true);
     const south = await board('south', false);
 
-    async function run(providers) {
+    const queue = 'items-' + randomUUID().replaceAll('-', '');
+    const machineKey = randomBytes(32).toString('base64');
+    const root = await mkdtemp(join(tmpdir(), 'administration-surfaces-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const browser = name => new URL('../spa/administrator/dist/' + name + '/browser/', import.meta.url);
+    if (process.env.TEST_STATIC) {
+      await symlink(browser('administrator'), join(root, 'wwwroot'));
+      await symlink(browser('support'), join(root, 'support'));
+    }
+    async function run(providers, guest = false) {
       const env = { PATH: process.env.PATH, HOME: process.env.HOME, DOTNET_ROOT: process.env.DOTNET_ROOT,
         ASPNETCORE_ENVIRONMENT: 'Development', ASPNETCORE_URLS: 'http://127.0.0.1:0',
         ConnectionStrings__Administration: database, Administration__Authority: authority,
@@ -54,6 +66,14 @@ test('one console manages two boards, applies a change once and retires a board'
         else for (const [key, child] of Object.entries(value)) setting(prefix + '__' + key, child);
       }
       setting('Administration__Providers', providers);
+      env.ADMINISTRATION_SURFACE = guest ? 'support' : 'operator';
+      env.ASPNETCORE_CONTENTROOT = root;
+      setting('Support', {
+        Enabled: 'true', Public: String(guest), FallbackEmail: 'help@example.org',
+        Queues: [{Id: queue, Name: 'Board', ...(guest ? {} : {
+          Reviewers: [sub], Specialists: [sub], Custodians: [sub], ServiceKey: machineKey, ItemKinds: ['post']
+        })}]
+      });
       const child = spawn('dotnet', ['Administration.Api.dll'], {
         cwd: new URL('../backend/Administration.Api/bin/Release/net10.0/', import.meta.url),
         env, stdio: ['ignore', 'pipe', 'inherit']
@@ -77,10 +97,52 @@ test('one console manages two boards, applies a change once and retires a board'
         headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
         method: body ? 'POST' : 'GET', body: body && JSON.stringify(body)
       });
-      return { stop, call };
+      return { stop, call, base };
     }
 
-    const { stop, call } = await run([north, south]);
+    const { stop, call, base } = await run([north, south]);
+    const site = await run([], true);
+    if (process.env.TEST_STATIC) {
+      const page = await (await fetch(site.base + '/')).text();
+      assert.match(page, /mailto:help@example.org/);
+      assert.doesNotMatch(page, /SUPPORT_EMAIL/);
+      const bundle = async name => (await readFile(new URL('index.html', browser(name)), 'utf8'))
+        .match(/src="(main-[^"]+\.js)"/)[1];
+      for (const [origin, own, other] of [[site.base, 'support', 'administrator'], [base, 'administrator', 'support']]) {
+        assert.equal((await fetch(origin + '/' + await bundle(own))).status, 200);
+        assert.equal((await fetch(origin + '/' + await bundle(other))).status, 404);
+      }
+    }
+    const api = '/api/support/cases';
+    const post = (url, body, headers = {}) => fetch(url, { method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
+    const staff = { Authorization: 'Bearer ' + token };
+    const key = randomBytes(32).toString('hex');
+    const draft = { instance: queue, kind: 'privacy', details: 'Synthetic request', requestId: randomUUID(),
+      representative: false, accessKey: key, categories: ['threat'] };
+    assert.equal((await post(base + api, draft)).status, 404);
+    assert.equal((await fetch(site.base + '/api/cases', { headers: staff })).status, 404);
+    const request = await post(site.base + api, draft);
+    assert.equal(request.status, 200);
+    const ticket = await request.json();
+    const personal = site.base + api + '/' + ticket.id;
+    const desk = base + '/api/cases/' + ticket.id;
+    assert.equal((await fetch(personal)).status, 404);
+    assert.equal((await fetch(personal, {headers:staff})).status, 401);
+    const note = { requestId: randomUUID(), revision: 1, action: 'note', message: 'Staff-only receipt' };
+    assert.equal((await post(desk + '/actions', note, staff)).status, 200);
+    assert.equal((await post(desk + '/actions', {...note, requestId: randomUUID(), action: 'reply',
+      revision: 2, message: 'Verified reply'}, staff)).status, 200);
+    const customer = await fetch(personal, { headers: { 'X-Case-Key': key } });
+    assert.match(customer.headers.get('cache-control'), /no-store/);
+    const visible = await customer.text();
+    assert.doesNotMatch(visible, /Staff-only receipt/);
+    assert.match(visible, /Verified reply/);
+    const internal = '/internal/support/v1/' + queue + '/decisions?after=0';
+    const machine = { headers: { 'X-Instance-Key': machineKey } };
+    assert.equal((await fetch(site.base + internal, machine)).status, 404);
+    assert.equal((await fetch(base + internal, machine)).status, 200);
+    await site.stop();
     const list = 'resources/bulletins';
     const pin = list + '/actions/pin';
     const reviewed = await (await call('north/manifest')).json();

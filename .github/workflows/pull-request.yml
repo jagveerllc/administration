@@ -38,7 +38,6 @@ jobs:
         run: |
           dotnet restore backend/Administration.slnx --locked-mode
           dotnet test backend/Administration.slnx --no-restore -c Release
-          node --test examples/installation.test.mjs
           dotnet backend/Administration.Api/bin/Release/net10.0/Administration.Api.dll inspect north examples/manifest.json
       - name: Check operator interface
         working-directory: spa/administrator
@@ -51,9 +50,14 @@ jobs:
           npm run test:support -- --watch=false
           npm run build
           npm run build:support
+      - name: Exercise the operator and public origins against one database
+        env:
+          ADMINISTRATION_TEST_POSTGRES: Host=127.0.0.1;Database=operations;Username=postgres;Password=ephemeral
+          TEST_STATIC: "1"
+        run: node --test examples/installation.test.mjs
       - name: Check self-host packaging
         run: |
-          POSTGRES_PASSWORD=ephemeral docker compose config -q
-          helm lint --strict charts/administration --set image=administration:test
+          POSTGRES_PASSWORD=ephemeral docker compose --profile support config -q
+          helm lint --strict charts/administration --set image=administration:test,supportSecret=support-public
           docker build --build-arg REVISION="$GITHUB_SHA" --tag administration:test .
           docker run --rm -v "$PWD/examples:/examples:ro" administration:test inspect north /examples/manifest.json
