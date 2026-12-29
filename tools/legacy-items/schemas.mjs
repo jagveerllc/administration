@@ -11,7 +11,10 @@ const current = {
   history: [...legacy.history, ...delta.history]
 }
 
-export const sources = [legacy.history.at(-1), current.history.at(-1)]
+// The marketplace's migrations leave all report, restriction and staff tables unchanged.
+const marketplace = { tables: current.tables, history: [...current.history, ...pins['source-marketplace'].history] }
+const reviewed = [legacy, current, marketplace]
+export const sources = reviewed.map(schema => schema.history.at(-1))
 export const target = pins.target.history.at(-1)
 
 function matches(schema) {
@@ -21,6 +24,6 @@ function matches(schema) {
   return `((${query}) IS NOT DISTINCT FROM convert_from(decode('${encoded}','base64'),'UTF8')::jsonb)`
 }
 
-export const sourcePin = `CASE WHEN ${matches(legacy)} THEN '${sources[0]}'
-  WHEN ${matches(current)} THEN '${sources[1]}' END`
+export const sourcePin = `CASE ${reviewed.map((schema, i) =>
+  `WHEN ${matches(schema)} THEN '${sources[i]}'`).join('\n  ')} END`
 export const targetMatches = matches(pins.target)

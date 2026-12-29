@@ -8,6 +8,7 @@ matching backups to isolated databases for rehearsal. The supported releases are
 | --- | --- | --- |
 | Accounts before delegation | `20261226185613_UrgentReports` | `source.sql` |
 | Accounts with staff review history | `20261229071353_StaffReviewProvenance` | `source-current.sql` |
+| Accounts with the creator marketplace | `20261229104500_MarketplaceSupport` | `source-marketplace.sql` |
 | Administration | `20261229094926_CaseCopies` | `target.sql` |
 
 The tool compares every migration ID and the column names, types, nullability and key
@@ -172,7 +173,7 @@ copies and keys under the approved retention and hold policy.
 ## Test with synthetic data
 
 Run `node --test mapping.test.mjs` for the pure mapping tests. For the integration test,
-generate the three SQL files listed above using `dotnet ef migrations script 0 <migration-id>`
+generate the four SQL files listed above using `dotnet ef migrations script 0 <migration-id>`
 in each matched backend with its Infrastructure project and API startup project. Put the
 generated schemas in an otherwise empty private directory. Use a fresh isolated PostgreSQL
 container with no volumes and a local postgres socket. Each test creates and drops its own

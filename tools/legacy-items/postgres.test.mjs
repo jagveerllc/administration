@@ -10,7 +10,8 @@ import { join } from 'node:path'
 const { MIGRATION_TEST_CONTAINER: container, MIGRATION_TEST_SCHEMAS: schemaDir } = process.env
 
 for (const [sourceFile, pin] of [['source','20261226185613_UrgentReports'],
-  ['source-current','20261229071353_StaffReviewProvenance']])
+  ['source-current','20261229071353_StaffReviewProvenance'],
+  ['source-marketplace','20261229104500_MarketplaceSupport']])
 test('migrate empty and populated queues and reject PostgreSQL drift from ' + pin, {
   skip: !container && !schemaDir
 }, t => {
