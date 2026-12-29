@@ -26,6 +26,8 @@ config:
   support:
     enabled: true
     fallbackEmail: help@example.org
+    termsUrl: https://example.org/terms
+    privacyUrl: https://example.org/privacy
     soleReviewer: true
     retentionDays: 180
     dispatchUrl: http://accounts-api.accounts.svc.cluster.local:8080/internal/support/v1/accounts/notices

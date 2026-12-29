@@ -34,6 +34,9 @@ public sealed record CaseView(Guid Id, string Instance, string Kind, string Refe
 
 public sealed class SupportCase
 {
+    // Every reviewer of a queue sees a case about these alone. Any other needs a specialist.
+    public static readonly string[] Ordinary = ["report", "other", "bug", "appeal"];
+
     public Guid Id { get; init; } = Guid.NewGuid();
     public required string Instance { get; init; }
     public required string Kind { get; init; }

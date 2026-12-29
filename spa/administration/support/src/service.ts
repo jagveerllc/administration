@@ -7,6 +7,8 @@ import { Case, CaseChange, Service, caseId, privateRequest } from '../../shared/
 export interface SupportConfig {
   sourceUrl: string;
   fallbackEmail: string;
+  termsUrl?: string | null;
+  privacyUrl?: string | null;
   instances: Service[];
   authority: string;
   clientId: string | null;
@@ -55,7 +57,9 @@ export class ServiceApi {
       this.http.get<SupportConfig>('/api/support/config', privateRequest)
     );
     if (
-      !safeUrl(config.sourceUrl) ||
+      ![config.sourceUrl, config.termsUrl, config.privacyUrl].every(
+        (u) => u == null || safeUrl(u)
+      ) ||
       !Array.isArray(config.instances) ||
       !config.instances.length ||
       !config.instances.every((i) => /^[a-z][a-z0-9-]{0,62}$/.test(i.id) && !!i.name) ||

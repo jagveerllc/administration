@@ -171,11 +171,17 @@ public sealed class CaseMaintenanceTests
         await ticket.Process();
         var bodies = sink.Bodies.Where(b => b.Contains(ticket.Id.ToString())).Select(b => JsonDocument.Parse(b).RootElement).ToList();
         var response = bodies.Single(b => b.GetProperty("topic").GetString() == "response");
-        Assert.All(bodies.Where(b => b.GetProperty("topic").GetString() != "response"), b => Assert.False(b.TryGetProperty("recipients", out _)));
+        Assert.All(bodies.Where(b => b.GetProperty("topic").GetString() != "response"), b =>
+        {
+            Assert.Equal(recipients, b.TryGetProperty("recipients", out var staff));
+            if (recipients) Assert.Equal(["staff staff", "deputy staff"], People(staff));
+        });
         Assert.Equal(recipients, response.TryGetProperty("recipients", out var people));
         if (recipients)
-            Assert.Equal(["author owner", "claimant applicant"], people.EnumerateArray()
-                .Select(p => p.GetProperty("subject").GetString() + " " + p.GetProperty("audience").GetString()));
+            Assert.Equal(["author owner", "claimant applicant"], People(people));
+
+        static IEnumerable<string> People(System.Text.Json.JsonElement list) => list.EnumerateArray()
+            .Select(p => p.GetProperty("subject").GetString() + " " + p.GetProperty("audience").GetString());
     }
 
     [Fact]

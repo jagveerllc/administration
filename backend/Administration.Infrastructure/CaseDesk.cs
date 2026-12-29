@@ -77,8 +77,7 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
             var sole = settings.SoleReviewer;
             return Loaded.Where(c => ordinary.Contains(c.Instance) &&
                 (sole || c.Owner != viewer.Subject && c.Applicant != viewer.Subject) &&
-                (specialist.Contains(c.Instance) || !c.Clocks.Any(k => k.Category != "report" &&
-                    k.Category != "other" && k.Category != "bug" && k.Category != "appeal")));
+                (specialist.Contains(c.Instance) || !c.Clocks.Any(k => !SupportCase.Ordinary.Contains(k.Category))));
         }
         var queues = settings.Queues.Select(q => q.Id)
             .Concat(viewer.Subject == null || viewer.Key != null ? [] : settings.HistoryOnly).ToArray();

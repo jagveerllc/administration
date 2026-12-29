@@ -128,11 +128,11 @@ public sealed class CaseMaintenance(IDbContextFactory<OperationsDb> factory, Tim
                 .ExecuteUpdateAsync(update => update.SetProperty(n => n.LastAttemptAt, attempted), ct);
             if (claimed == 0) continue;
             // The receiver must deduplicate the durable notice ID. Never send addresses, reasons, URLs or message bodies.
-            // A receiver that knows people by their subject can be told whom a response is for.
+            // A receiver that knows people by their subject can be told whom to tell.
             using var request = new HttpRequestMessage(HttpMethod.Post, settings.DispatchUrl);
             request.Headers.Add("X-Dispatch-Key", settings.DispatchKey);
             request.Headers.Add("Idempotency-Key", notice.Id.ToString("D"));
-            var recipients = settings.DispatchRecipients && notice.Topic == "response" ? await Recipients(db, notice, ct) : null;
+            var recipients = settings.DispatchRecipients ? await Recipients(db, notice, ct) : null;
             request.Content = JsonContent.Create(new Notice(
                 notice.Id, notice.CaseId, notice.Revision, notice.Instance, notice.Topic, notice.CreatedAt, recipients));
             try
@@ -151,9 +151,10 @@ public sealed class CaseMaintenance(IDbContextFactory<OperationsDb> factory, Tim
     private sealed record Notice(Guid Id, Guid CaseId, int Revision, string Instance, string Topic, DateTime CreatedAt,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Recipient[]? Recipients);
 
-    // Who can read the message in Support now. A guest has a key instead, and hears nothing.
-    private static async Task<Recipient[]> Recipients(OperationsDb db, WorkNotice notice, CancellationToken ct)
+    // A response is for who can read it in Support now. A guest has a key instead, and hears nothing. The rest is for who can open the case.
+    private async Task<Recipient[]> Recipients(OperationsDb db, WorkNotice notice, CancellationToken ct)
     {
+        if (notice.Topic != "response") return await Staff(db, notice, ct);
         var sent = await db.Entries.Where(e => e.CaseId == notice.CaseId && e.Revision == notice.Revision)
             .Select(e => new { e.Audience, e.Action }).SingleOrDefaultAsync(ct);
         var people = await db.Cases.Where(c => c.Id == notice.CaseId).Select(c => new { c.Applicant, c.Owner }).SingleAsync(ct);
@@ -163,6 +164,17 @@ public sealed class CaseMaintenance(IDbContextFactory<OperationsDb> factory, Tim
         if (people.Applicant != null && (sent?.Audience == "applicant" || sent?.Action == "restrict"))
             found.Add(new(people.Applicant, "applicant"));
         return found.ToArray();
+    }
+
+    private async Task<Recipient[]> Staff(OperationsDb db, WorkNotice notice, CancellationToken ct)
+    {
+        var queue = settings.Queue(notice.Instance);
+        var item = await db.Cases.Where(c => c.Id == notice.CaseId).Select(c => new
+        {
+            c.Applicant, c.Owner, Special = c.Clocks.Any(k => !SupportCase.Ordinary.Contains(k.Category))
+        }).SingleAsync(ct);
+        return (item.Special ? queue.Specialists : queue.Reviewers)
+            .Where(s => settings.SoleReviewer || s != item.Applicant && s != item.Owner).Select(s => new Recipient(s, "staff")).ToArray();
     }
 
     private static IEnumerable<WorkNotice> Alternate(WorkNotice[] fresh, WorkNotice[] backlog)

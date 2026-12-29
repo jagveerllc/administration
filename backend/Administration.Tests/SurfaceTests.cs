@@ -63,7 +63,12 @@ public sealed class SurfaceTests
         static Dictionary<string, string> Settings(string surface) => new()
         {
             ["ADMINISTRATION_SURFACE"] = surface,
+            ["Support:PrivacyUrl"] = "https://example.test/privacy",
             ["Support:HistoryOnly:0"] = "unlisted",
+            // A queue of the console's that the public site doesn't offer.
+            ["Support:Queues:1:Id"] = "unlisted",
+            ["Support:Queues:1:Name"] = "A private service",
+            ["Support:Queues:1:Reviewers:0"] = "reviewer",
             ["Support:Ownership:Origin"] = "https://accounts.example.test",
             ["Support:Ownership:InstanceId"] = "directory",
             // Each surface gets only its own secrets.
@@ -77,6 +82,7 @@ public sealed class SurfaceTests
         var guest = members.Connect(null);
         guest.DefaultRequestHeaders.Add("X-Instance-Key", members.MachineKey);
         var config = await guest.GetFromJsonAsync<JsonElement>("/api/support/config");
+        Assert.Equal("https://example.test/privacy", config.GetProperty("privacyUrl").GetString());
         Assert.Equal("north", Assert.Single(config.GetProperty("instances").EnumerateArray()).GetProperty("id").GetString());
         foreach (var path in new[] { "/api/config", "/api/cases", "/api/instances", "/internal/support/v1/north/decisions?after=0" })
             Assert.Equal(HttpStatusCode.NotFound, (await guest.GetAsync(path)).StatusCode);

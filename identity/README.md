@@ -4,6 +4,11 @@ This example adds one disabled public client to a Keycloak 26.8 realm. Administr
 the operator grants. Keycloak verifies the person and their second factor. No Accounts API,
 product scopes, client secret or realm administrator credentials belong in the console.
 
+**With the Accounts identity chart or its installer there is nothing to create.** The realm of Accounts 0.35 and later has both
+clients and the sign-in flow. Give the console's and Support's origins in `realm.administration`
+([Accounts' identity guide](https://github.com/jagveerllc/accounts/blob/main/identity/README.md#administration)) and continue
+with [step 3](#3-verify-before-granting-write-access). The steps before it are for a realm that you manage yourself.
+
 ## 1. Create the browser flow
 
 Use the same realm and issuer as Accounts. Each operator must have the same immutable `sub`
