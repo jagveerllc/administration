@@ -125,6 +125,7 @@ public sealed class SupportTests
         var page = await machine.GetFromJsonAsync<JsonElement>(path + "/decisions?after=0");
         Assert.Equal(1, page.GetProperty("position").GetInt64());
         Assert.True(page.GetProperty("events")[0].GetProperty("hidden").GetBoolean());
+        Assert.Equal(DateTimeKind.Utc, page.GetProperty("events")[0].GetProperty("at").GetDateTime().Kind);
         Assert.DoesNotContain("Fake notice", page.ToString());
         var epoch = page.GetProperty("epoch").GetGuid();
         Assert.Equal(HttpStatusCode.Conflict, (await machine.GetAsync(path + "/decisions?after=1&epoch=" + Guid.NewGuid())).StatusCode);

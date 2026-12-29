@@ -80,6 +80,7 @@ public sealed class ProcessorReceiptTests
         using var source = new Source(queue) { BadFirstCharset = true, Status = "fulfilled" };
         await using var app = new ConsoleFactory { Queue = queue, UseCases = true, Receipts = source, PollReceipts = true };
         source.Keys = app.ReceiptKeys;
+        using var client = app.Connect(null);
         await using var db = app.Database();
         var route = app.Services.GetRequiredService<SupportSettings>().Queue(queue);
         for (int i = 0; i < 26; i++)

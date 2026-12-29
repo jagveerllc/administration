@@ -8,6 +8,8 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.IdentityModel.JsonWebTokens;
@@ -137,9 +139,22 @@ public sealed class ConsoleFactory : WebApplicationFactory<Program>
             services.RemoveAll<IDbContextFactory<OperationsDb>>();
             services.RemoveAll<OperationsDb>();
             services.RemoveAll<DbContextOptions<OperationsDb>>();
-            services.RemoveAll<Microsoft.EntityFrameworkCore.Infrastructure.IDbContextOptionsConfiguration<OperationsDb>>();
-            services.AddDbContextFactory<OperationsDb>(o => o.UseSqlite(_connection));
+            services.RemoveAll<IDbContextOptionsConfiguration<OperationsDb>>();
+            services.AddDbContextFactory<OperationsDb>(o => o.UseSqlite(_connection)
+                .ReplaceService<IModelCustomizer, SqliteTestModel>());
         });
+    }
+
+    // SQLite text loses DateTime.Kind. Round-trip the two timestamps sent to Accounts
+    // so its UTC checks see the same values as they do with PostgreSQL.
+    private sealed class SqliteTestModel(ModelCustomizerDependencies dependencies) : RelationalModelCustomizer(dependencies)
+    {
+        public override void Customize(ModelBuilder model, DbContext context)
+        {
+            base.Customize(model, context);
+            model.Entity<ItemDecision>().Property(e => e.At).HasConversion(new DateTimeToBinaryConverter());
+            model.Entity<SupportCase>().Property(c => c.ReceivedAt).HasConversion(new DateTimeToBinaryConverter());
+        }
     }
 
     public OperationsDb Database() => Services.GetRequiredService<IDbContextFactory<OperationsDb>>().CreateDbContext();
