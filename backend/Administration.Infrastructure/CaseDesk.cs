@@ -279,6 +279,10 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
         var details = input.Category + " " + input.Reason + "\n" + input.Summary;
         var same = db.Cases.Where(c => c.Instance == queue.Id && c.ItemKind == input.Kind &&
             c.ItemId == input.ItemId && c.ItemVersion == input.Version);
+        // Conflicting owners on equivalent open reports would prevent every reviewer from
+        // resolving the group. Require the product to reconcile the authoritative version.
+        if (input.Category != "copyright" && await same.AnyAsync(c => c.Status != "closed" && !c.Appealed &&
+                c.Kind == "report" && c.Owner != input.Author, ct)) throw SupportCase.Stale();
         if (input.Category != "copyright")
         {
             var duplicate = await same.Include(c => c.Clocks).Include(c => c.History).AsSplitQuery()
@@ -318,7 +322,9 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
         Record(ticket, input.RequestId, fingerprint, input.Reporter, false, "report", "applicant", details, now);
         db.Cases.Add(ticket);
         if (ticket.Kind == "report" && input.Kind is not ("profile" or "agent") &&
-            await same.Where(c => c.Status != "closed" && c.Kind == "report").Select(c => c.Applicant).Distinct().CountAsync(ct) >= 2 &&
+            await same.Where(c => c.Status != "closed" && c.Kind == "report" && !c.Appealed &&
+                c.Applicant != null && c.Applicant != input.Reporter && c.Owner == input.Author)
+                .Select(c => c.Applicant).Distinct().CountAsync(ct) >= 2 &&
             !await ItemHistory(ticket).AnyAsync(d => d.Version == input.Version, ct) &&
             !await ItemHistory(ticket).Select(d => d.Hidden).FirstOrDefaultAsync(ct))
         {

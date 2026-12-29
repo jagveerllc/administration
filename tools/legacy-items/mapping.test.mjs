@@ -5,7 +5,7 @@ import { checkScope, MigrationError, plan, receipt } from './mapping.mjs'
 const scope = checkScope({ sourceDatabase: 'accounts', targetDatabase: 'administration', product: 'example',
   instance: 'example-1', profiles: 'retain-accounts', kinds: ['post'], reviewerCandidates: [] })
 const openedAt = '2026-01-01T00:00:00.123456+00:00'
-const row = { Id: 'cas_00000000000000000000000001', Kind: 'post', Product: 'example', ItemId: 'abc',
+const row = { Id: 'cas_00000000000000000000000001', Kind: 'post', Product: 'example', ItemId: '00000000-0000-0000-0000-000000000001',
   Version: 'v1', AuthorWorkspaceId: 'ws_00000000000000000000000002', WorkspaceKind: 'Personal',
   HasCopy: false, ImageCount: 0, PersonalOwner: 'subject', Revision: 2, State: 'Open', Hidden: false,
   OpenedAt: openedAt, ClosedAt: null, UrgentAt: null }
@@ -14,10 +14,11 @@ const report = { Id: 'rep_00000000000000000000000003', Product: 'example', Versi
 const data = { source: '20261226185613_UrgentReports', cases: [row], reports: [report], decisions: [], conflicts: false }
 
 test('no implicit roles or broad product, workspace or profile mappings', () => {
-  for (const override of [{ instance: '*' }, { kinds: ['profile'] }, { kinds: ['post', 'post'] },
+  for (const override of [{ instance: '*' }, { kinds: ['agent'] }, { kinds: ['profile'] }, { kinds: ['post', 'post'] },
     { profiles: 'all' }, { product: 'accounts' }, { reviewerCandidates: ['workspace/foo'] }, { grant: true }])
     assert.throws(() => checkScope({ ...scope, ...override }), MigrationError)
-  for (const override of [{ Hidden: true }, { WorkspaceKind: 'Agent' }, { PersonalOwner: null },
+  for (const override of [{ ItemId: 'abc' }, { ItemId: '00000000-0000-0000-0000-000000000000' },
+    { ItemId: '00000000-0000-0000-0000-0000000000AB' }, { Hidden: true }, { WorkspaceKind: 'Agent' }, { PersonalOwner: null },
     { PersonalOwner: 'workspace/test' }, { Product: 'elsewhere' }, { Kind: 'comment' },
     { State: 'Closed' }, { State: 'Appealed' }, { Revision: 0 }])
     assert.throws(() => plan(scope, { ...data, cases: [{ ...row, ...override }] }), MigrationError)

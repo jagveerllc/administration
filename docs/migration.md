@@ -19,9 +19,10 @@ until their disposition has been approved.
 ## Scope and boundaries
 
 * Accounts remains authoritative for global profiles, profile clearances, workspace membership
-  and account status. Keep its visibility feed in service. Product history can include
-  `agent` items. Independent profile and agent enforcement remains with Accounts. Retirement
-  requires all legacy global profile cases closed and visible and `activeAgentHolds` zero.
+  and account status. Keep its visibility feed in service. Exclude `agent` and `profile` from the product
+  feed. Agent records stay archived with Accounts. Retirement requires every legacy agent
+  and global profile case to be closed and visible. Product item IDs must be nonzero
+  lowercase UUIDs with dashes, matching the SDK. Reconcile malformed historical IDs at source.
   Reconcile each outstanding hold with an authorized reviewer before the final freeze.
   Keep the current service if a restriction still needs its legacy authority.
 * The export reads selected case metadata, decisions, report categories and reasons, appeals

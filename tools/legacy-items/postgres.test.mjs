@@ -109,10 +109,10 @@ test('migrate empty and populated queues and reject PostgreSQL drift from ' + pi
   check('SELECT count(*) FROM "Cases" WHERE "Restriction"', '2')
   check(`SELECT "Position","Acknowledged" FROM "Heads" WHERE "Instance"='example-1'`, '5|0')
   check('SELECT "Position","ItemId","Version","Hidden","Temporary" FROM "Decisions" ORDER BY "Position"',
-    '1|one|V1|t|f\n2|two|V1|t|f\n3|three|V3|t|t\n4|four|V4|t|f\n5|two|V2|f|f')
-  check(`SELECT "Owner","Status","Priority","DueAt" FROM "Cases" WHERE "ItemId"='three'`,
+    '1|00000000-0000-0000-0000-000000000001|V1|t|f\n2|00000000-0000-0000-0000-000000000002|V1|t|f\n3|00000000-0000-0000-0000-000000000003|V3|t|t\n4|00000000-0000-0000-0000-000000000004|V4|t|f\n5|00000000-0000-0000-0000-000000000002|V2|f|f')
+  check(`SELECT "Owner","Status","Priority","DueAt" FROM "Cases" WHERE "ItemId"='00000000-0000-0000-0000-000000000003'`,
     'workspace/ws_00000000000000000000000002|new|urgent|2026-01-02 00:00:00+00')
-  check(`SELECT "Owner","Status","DecidedBy","DueAt" FROM "Cases" WHERE "ItemId"='four'`,
+  check(`SELECT "Owner","Status","DecidedBy","DueAt" FROM "Cases" WHERE "ItemId"='00000000-0000-0000-0000-000000000004'`,
     'sub-author|appealed|sub-moderator|2026-01-05 00:00:00+00')
   check(`SELECT count(*) FROM "Entries" WHERE "Message" LIKE '%9007199254740997%' AND "Audience"='internal'`, '1')
   check(`SELECT count(*) FROM "Entries" WHERE "Message"='Review ''safe'' text' AND "Audience"='owner'`, '1')
@@ -122,9 +122,9 @@ test('migrate empty and populated queues and reject PostgreSQL drift from ' + pi
   sql(targetDatabase, `UPDATE "Decisions" SET "Hidden"=false WHERE "Position"=1`)
   run('apply', 'transfer', manifest.digest, true)
   check('SELECT "Hidden" FROM "Decisions" WHERE "Position"=1', 'f')
-  sql(sourceDatabase, `UPDATE "ReportCases" SET "Hidden"=false WHERE "ItemId"='one'`)
+  sql(sourceDatabase, `UPDATE "ReportCases" SET "Hidden"=false WHERE "ItemId"='00000000-0000-0000-0000-000000000001'`)
   run('export', 'mismatch', undefined, true)
-  sql(sourceDatabase, `UPDATE "ReportCases" SET "Hidden"=true WHERE "ItemId"='one'`)
+  sql(sourceDatabase, `UPDATE "ReportCases" SET "Hidden"=true WHERE "ItemId"='00000000-0000-0000-0000-000000000001'`)
   sql(sourceDatabase, 'ALTER TABLE "ReportCases" ADD COLUMN "NewCategory" text')
   run('export', 'source-drift', undefined, true)
   sql(sourceDatabase, 'ALTER TABLE "ReportCases" DROP COLUMN "NewCategory"')

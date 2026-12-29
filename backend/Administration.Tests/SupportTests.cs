@@ -276,4 +276,31 @@ public sealed class SupportTests
         await db.SaveChangesAsync();
         Assert.NotEqual(id, await File(escalation with { RequestId = Guid.NewGuid(), Category = "malware" }));
     }
+
+    [Fact]
+    public async Task An_import_without_a_reporter_and_an_appeal_cannot_vote_or_change_the_owner()
+    {
+        var queue = "import-" + Guid.NewGuid().ToString("N");
+        await using var app = new ConsoleFactory { UseCases = true, Queue = queue };
+        var machine = app.Connect(null);
+        machine.DefaultRequestHeaders.Add("X-Instance-Key", app.MachineKey);
+        await using var db = app.Database();
+        var path = "/internal/support/v1/" + queue + "/reports";
+        var notice = new ProductNotice(Guid.NewGuid(), queue + "-1", "spam", "Reason", "notice", "42", "v1", "author", true, null);
+        foreach (var appeal in new[] { false, true })
+            db.Cases.Add(new SupportCase
+            {
+                Instance = queue, Kind = "report", ReceivedAt = DateTime.UtcNow, Applicant = appeal ? "previous" : null,
+                Appealed = appeal, Status = appeal ? "appealed" : "escalated", Owner = "author",
+                ItemKind = "notice", ItemId = "42", ItemVersion = "v1", Reference = "notice/42"
+            });
+        await db.SaveChangesAsync();
+        (await machine.PostAsJsonAsync(path, notice)).EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.Conflict, (await machine.PostAsJsonAsync(path,
+            notice with { RequestId = Guid.NewGuid(), Author = "other" })).StatusCode);
+        (await machine.PostAsJsonAsync(path, notice with { RequestId = Guid.NewGuid(), Reporter = queue + "-2" })).EnsureSuccessStatusCode();
+        Assert.False(await db.Decisions.AnyAsync(d => d.Instance == queue));
+        (await machine.PostAsJsonAsync(path, notice with { RequestId = Guid.NewGuid(), Reporter = queue + "-3" })).EnsureSuccessStatusCode();
+        Assert.True((await db.Decisions.SingleAsync(d => d.Instance == queue)).Temporary);
+    }
 }

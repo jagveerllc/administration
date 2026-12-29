@@ -15,7 +15,7 @@ WITH scope AS (
          (c."Url" IS NOT NULL OR c."Text" IS NOT NULL OR c."Title" IS NOT NULL OR c."Context" IS NOT NULL) AS "HasCopy",
          (SELECT count(*) FROM public."ReportImages" i WHERE i."CaseId"=c."Id") AS "ImageCount"
     FROM public."ReportCases" c, scope
-   WHERE c."Product" = cfg->>'product'
+   WHERE c."Product" = cfg->>'product' AND c."Kind" <> 'agent'
 ), allowed AS (
   SELECT current_database() = cfg->>'sourceDatabase'
     AND (SELECT pin FROM release) IS NOT NULL

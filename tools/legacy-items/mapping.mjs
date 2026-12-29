@@ -55,7 +55,7 @@ export function checkScope(scope) {
     scope.product !== 'accounts' && id(scope.instance) &&
     scope.profiles === 'retain-accounts', 'Check product, instance and profile authority')
   const { kinds, reviewerCandidates } = scope
-  requireValid(Array.isArray(kinds) && kinds.length && kinds.every(k => id(k) && k !== 'profile' && k.length <= 32) &&
+  requireValid(Array.isArray(kinds) && kinds.length && kinds.every(k => id(k) && k !== 'profile' && k !== 'agent' && k.length <= 32) &&
     new Set(kinds).size === kinds.length, 'Use a distinct list of authorized item kinds')
   requireValid(Array.isArray(reviewerCandidates) && reviewerCandidates.every(subject) &&
     new Set(reviewerCandidates).size === reviewerCandidates.length, 'Check candidate subjects')
@@ -102,7 +102,9 @@ export function plan(scope, data) {
     requireValid(!items.has(item) && !records.has(row.Id), 'Duplicate item or case')
     items.add(item)
     requireValid(row.Product === scope.product && scope.kinds.includes(row.Kind) &&
-      text(row.ItemId, 64) && text(row.Version, 64), 'Item outside approved scope')
+      typeof row.ItemId === 'string' && row.ItemId !== '00000000-0000-0000-0000-000000000000' &&
+      /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(row.ItemId) &&
+      text(row.Version, 64), 'Item outside approved scope')
     requireValid(Number.isSafeInteger(row.Revision) && row.Revision > 0 && row.Revision <= 4294967295)
     requireValid(['Open', 'Appealed', 'Closed'].includes(row.State) && time(row.OpenedAt) &&
       (row.State === 'Closed' ? time(row.ClosedAt) : row.ClosedAt === null) &&
@@ -129,7 +131,7 @@ export function plan(scope, data) {
     prior = BigInt(d.Id)
     requireValid(typeof d.Hidden === 'boolean' && typeof d.Temporary === 'boolean' && time(d.DecidedAt) &&
       text(d.Version, 64) && text(d.Reason, 1000, true))
-    requireValid(d.Temporary ? d.Hidden && d.Moderator === null && d.Reason === null && record.row.Kind !== 'agent' :
+    requireValid(d.Temporary ? d.Hidden && d.Moderator === null && d.Reason === null :
       subject(d.Moderator), 'Unresolved decision actor')
     if (d.Appeal !== null) {
       exact(d.Appeal, 'CreatedAt Text')
@@ -216,7 +218,6 @@ export function plan(scope, data) {
     held: Cases.filter(c => c.Held).length, missingReports,
     sourceCopies: data.cases.filter(c => c.HasCopy).length,
     sourceImages: data.cases.reduce((sum, c) => sum + c.ImageCount, 0),
-    activeAgentHolds: data.cases.filter(c => c.Kind === 'agent' && c.Hidden).length,
     pendingAppeals: data.cases.filter(c => c.State === 'Appealed').length,
     temporary: data.cases.filter(c => c.Hidden && c.State === 'Open').length,
     outstanding: Cases.filter(c => c.Status !== 'closed').length, appeals: data.decisions.filter(d => d.Appeal).length,
