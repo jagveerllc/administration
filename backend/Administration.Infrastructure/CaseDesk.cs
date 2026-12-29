@@ -56,6 +56,8 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
             if (team != null && await ownership.Owns(v.Subject, team["workspace/".Length..], ct))
                 ticket = await Scoped(v, true, team).SingleOrDefaultAsync(c => c.Id == id, ct);
         }
+        if (ticket != null && v.Staff && ticket.Owner is { } owner && owner.StartsWith("workspace/", StringComparison.Ordinal) &&
+            !await ownership.Independent(v.Subject!, owner["workspace/".Length..], ct)) throw Rejection.Unavailable();
         if (ticket == null || !v.Staff && v.Key != null && !KeyMatches(v.Key, ticket.AccessHash)) throw Rejection.Unavailable();
         return ticket;
     }
@@ -76,10 +78,20 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
         if (cursor != null && (!int.TryParse(cursor, out offset) || offset is < 0 or > 1000000)) throw Rejection.Invalid();
         var page = await query.OrderBy(c => c.DueAt == null).ThenBy(c => c.DueAt)
             .ThenByDescending(c => c.ReceivedAt).ThenBy(c => c.Id).Skip(offset).Take(101).ToListAsync(ct);
+        var visible = page.Take(100).ToList();
         if (viewer.Staff)
-            foreach (var group in page.Take(100).GroupBy(c => c.Instance))
+        {
+            var teams = visible.Select(c => c.Owner).OfType<string>()
+                .Where(o => o.StartsWith("workspace/", StringComparison.Ordinal)).Distinct().ToArray();
+            var eligible = new System.Collections.Concurrent.ConcurrentDictionary<string, bool>();
+            await Parallel.ForEachAsync(teams, new ParallelOptions { MaxDegreeOfParallelism = 5, CancellationToken = ct },
+                async (team, token) => eligible[team] = await ownership.Independent(viewer.Subject!, team["workspace/".Length..], token));
+            visible.RemoveAll(c => c.Owner is { } owner && owner.StartsWith("workspace/", StringComparison.Ordinal) &&
+                !eligible.GetValueOrDefault(owner));
+            foreach (var group in visible.GroupBy(c => c.Instance))
                 await audit.Read(viewer.Subject!, group.Key, "case-list", ct);
-        return new(page.Take(100).Select(c => View(c, viewer)).ToArray(), page.Count > 100 ? (offset + 100).ToString() : null);
+        }
+        return new(visible.Select(c => View(c, viewer)).ToArray(), page.Count > 100 ? (offset + 100).ToString() : null);
     }
 
     private static void Record(SupportCase c, Guid request, string fingerprint, string? subject, bool staff,
@@ -158,7 +170,11 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
         // including other legally separate notices, never an instruction to undo those.
         if (!hidden)
             hidden = await db.Cases.AnyAsync(other => other.Id != c.Id && other.Instance == c.Instance &&
-                other.ItemKind == c.ItemKind && other.ItemId == c.ItemId && other.Restriction == true, ct);
+                other.ItemKind == c.ItemKind && other.ItemId == c.ItemId &&
+                (other.Restriction == true || other.Status != "closed" &&
+                    (c.Kind != "report" || c.Appealed || other.ItemVersion != c.ItemVersion) &&
+                    db.Decisions.Where(d => d.CaseId == other.Id).OrderByDescending(d => d.Position)
+                        .Select(d => d.Temporary).FirstOrDefault()), ct);
         var head = await db.Heads.SingleOrDefaultAsync(h => h.Instance == c.Instance, ct);
         if (head == null)
         {
@@ -196,6 +212,8 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
             var related = ticket.Kind != "report" || ticket.Appealed ? [] : await Loaded.Where(c => c.Id != ticket.Id && c.Instance == ticket.Instance &&
                 c.ItemKind == ticket.ItemKind && c.ItemId == ticket.ItemId && c.ItemVersion == ticket.ItemVersion &&
                 c.Kind == "report" && c.Status != "closed" && !c.Appealed).ToListAsync(ct);
+            if (related.Any(sibling => sibling.Applicant == viewer.Subject || sibling.Owner != ticket.Owner))
+                throw new Rejection(403, "case-conflict", "An independent reviewer must resolve related reports.");
             foreach (var sibling in related)
             {
                 sibling.Status = "closed";

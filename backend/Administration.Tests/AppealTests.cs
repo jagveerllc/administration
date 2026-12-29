@@ -13,11 +13,19 @@ public sealed class AppealTests
 {
     private sealed class Accounts : HttpMessageHandler, IHttpClientFactory
     {
+        public bool Independent { get; set; }
         public bool IsOwner { get; set; } = true;
         public int Checks { get; private set; }
         public HttpClient CreateClient(string name) => new(this, false);
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
+            if (request.RequestUri?.AbsolutePath.EndsWith("/independent", StringComparison.Ordinal) == true)
+            {
+                var check = await request.Content!.ReadFromJsonAsync<JsonElement>(ct);
+                Assert.Equal("team", check.GetProperty("workspaceId").GetString());
+                Assert.Equal(2, check.EnumerateObject().Count());
+                return new(HttpStatusCode.OK) { Content = JsonContent.Create(new { independent = Independent }) };
+            }
             Assert.Equal("https://membership.example.org/internal/support/v1/directory/owns", request.RequestUri?.AbsoluteUri);
             Assert.Equal("scope-only", Assert.Single(request.Headers.GetValues("X-Instance-Key")));
             var payload = await request.Content!.ReadFromJsonAsync<JsonElement>(ct);
@@ -33,12 +41,12 @@ public sealed class AppealTests
     public async Task Reverify_current_owner_and_preserve_independent_restrictions_on_appeal()
     {
         var queue = "teams-" + Guid.NewGuid().ToString("N");
-        await using var app = new ConsoleFactory { UseCases = true, Queue = queue };
+        using var accounts = new Accounts();
+        await using var app = new ConsoleFactory { UseCases = true, Queue = queue, Membership = accounts };
         using var reviewer = app.Connect("reviewer");
         using var deputy = app.Connect("deputy");
         using var machine = app.Connect(null);
         machine.DefaultRequestHeaders.Add("X-Instance-Key", app.MachineKey);
-        using var accounts = new Accounts();
         var settings = new SupportSettings
         {
             Queues = [new() { Id = queue }],
@@ -68,6 +76,11 @@ public sealed class AppealTests
         var second = await Report();
         Assert.NotEqual(first, second);
         await Assert.ThrowsAsync<Rejection>(() => MemberAction(first, member));
+        Assert.Empty((await reviewer.GetFromJsonAsync<CasePage>("/api/cases"))!.Items);
+        Assert.Equal(HttpStatusCode.NotFound, (await reviewer.GetAsync("/api/cases/" + first)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await Staff(reviewer, first, 1, "restrict")).StatusCode);
+        accounts.Independent = true;
+        Assert.Equal(2, (await reviewer.GetFromJsonAsync<CasePage>("/api/cases"))!.Items.Length);
         (await Staff(reviewer, first, 1, "restrict")).EnsureSuccessStatusCode();
         (await Staff(reviewer, second, 1, "restrict")).EnsureSuccessStatusCode();
         var view = await MemberAction(first, member);

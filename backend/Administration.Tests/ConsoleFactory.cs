@@ -25,6 +25,7 @@ public sealed class ConsoleFactory : WebApplicationFactory<Program>
     private readonly string? _postgres = Environment.GetEnvironmentVariable("ADMINISTRATION_TEST_POSTGRES");
     internal readonly BulletinProvider Provider = new();
 
+    public HttpMessageHandler? Membership { get; init; }
     public bool UseCases { get; init; }
     public bool Public { get; init; }
     public string Queue { get; init; } = "north";
@@ -47,6 +48,12 @@ public sealed class ConsoleFactory : WebApplicationFactory<Program>
             builder.UseSetting(prefix + "Name", "Bulletins");
             if (!Public)
             {
+                if (Membership != null)
+                {
+                    builder.UseSetting("Support:Review:InstanceId", "directory");
+                    builder.UseSetting("Support:Review:Origin", "https://membership.example.org");
+                    builder.UseSetting("Support:Review:ReviewerKey", Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)));
+                }
                 builder.UseSetting(prefix + "Reviewers:0", "reviewer");
                 builder.UseSetting(prefix + "Reviewers:1", "deputy");
                 builder.UseSetting(prefix + "Reviewers:2", "reader");
@@ -84,6 +91,8 @@ public sealed class ConsoleFactory : WebApplicationFactory<Program>
                 metadata.SigningKeys.Add(new RsaSecurityKey(_rsa) { KeyId = "idp-test" });
                 options.ConfigurationManager = new StaticConfigurationManager<OpenIdConnectConfiguration>(metadata);
             });
+            if (Membership != null)
+                services.AddHttpClient("support-ownership").ConfigurePrimaryHttpMessageHandler(() => Membership);
             services.AddHttpClient(ProviderClient.ClientName).ConfigurePrimaryHttpMessageHandler(() => Provider);
             if (_postgres != null) return;
             _connection.Open();

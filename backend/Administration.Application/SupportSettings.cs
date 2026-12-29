@@ -8,6 +8,7 @@ public sealed class SupportSettings
     public bool Enabled { get; init; }
     public bool Public { get; init; }
     public string? FallbackEmail { get; init; }
+    public ReviewerOptions? Review { get; init; }
     public OwnershipOptions? Ownership { get; init; }
     public string? DispatchUrl { get; init; }
     public string? DispatchKey { get; init; }
@@ -32,6 +33,15 @@ public sealed class SupportSettings
         var keys = registration.Providers.Select(p => Convert.ToHexString(Convert.FromBase64String(p.SigningKey))).ToHashSet();
         Require(RetentionDays is null or >= 90 and <= 3650);
         Require(!Public || DispatchUrl == null && DispatchKey == null && RetentionDays == null);
+        if (Review is { } reviewer)
+        {
+            var bytes = new byte[64];
+            Require(!Public && Protocol.Id(reviewer.InstanceId) &&
+                Uri.TryCreate(reviewer.Origin, UriKind.Absolute, out var origin) && origin.Scheme == "https" &&
+                origin.UserInfo.Length == 0 && reviewer.Origin == origin.GetLeftPart(UriPartial.Authority) &&
+                Convert.TryFromBase64String(reviewer.ReviewerKey, bytes, out var count) &&
+                count >= 32 && keys.Add(Convert.ToHexString(bytes, 0, count)));
+        }
         if (Ownership is { } owner)
         {
             var bytes = new byte[64];
@@ -65,6 +75,8 @@ public sealed class SupportSettings
         }
     }
 }
+
+public sealed record ReviewerOptions(string Origin, string InstanceId, string ReviewerKey);
 
 public sealed record OwnershipOptions(string Origin, string InstanceId, string OwnerKey);
 
