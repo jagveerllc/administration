@@ -52,7 +52,18 @@ internal sealed class BulletinProvider : HttpMessageHandler
         Assert.Equal(45, (token.ValidTo - token.IssuedAt).TotalSeconds);
         var capability = token.GetClaim("capability").Value;
         if (capability != "manifest")
-            Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(ManifestBytes(id))), token.GetClaim("manifest_sha256").Value);
+        {
+            var pin = Convert.ToHexStringLower(SHA256.HashData(ManifestBytes(id)));
+            Assert.Equal(pin, token.GetClaim("manifest_sha256").Value);
+            Assert.Equal(id == "north" && token.Subject == "editor" ? "pin read" : "read",
+                token.GetClaim("resource_permissions").Value);
+            var grants = id == "north"
+                ? new[] { new { Subject = "editor", Actions = new[] { "pin", "read" } },
+                    new { Subject = "reader", Actions = new[] { "read" } } }
+                : [new { Subject = "editor", Actions = new[] { "read" } }];
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(new { pin, prefix = "bulletins.", grants });
+            Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(bytes)), token.GetClaim("resource_grants_sha256").Value);
+        }
         const string root = "/internal/administration/v1/";
         switch (uri.AbsolutePath)
         {

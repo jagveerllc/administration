@@ -61,6 +61,7 @@ public sealed class ConsoleTests
         }
         var reader = app.Connect("reader");
         Assert.DoesNotContain("south", await reader.GetStringAsync("/api/instances"));
+        Assert.Empty(Assert.Single((await reader.GetFromJsonAsync<ItemPage>(North))!.Items).Actions);
         Assert.Equal(HttpStatusCode.NotFound, (await reader.GetAsync("/api/instances/south/manifest")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await reader.PostAsJsonAsync(Pin, NewChange(app))).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsJsonAsync(Pin.Replace("north", "south"), NewChange(app))).StatusCode);

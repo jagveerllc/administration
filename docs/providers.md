@@ -44,7 +44,19 @@ from any customer token. Reject browser credentials. Recheck operator admission 
 the service, including for retries.
 
 For reads and changes require `manifest_sha256` equal to the lowercase SHA-256 hex digest of
-the served manifest. For writes, also require `body_sha256` for the exact JSON request bytes
+the served manifest. Administration also signs two claims for the selected resource.
+
+* `resource_permissions` lists the operator's action IDs for this resource in ordinal order,
+  separated by spaces, including `read`. The routed capability remains mandatory. Intersect
+  these actions with local permission checks before offering or executing a compound action.
+  For example, approving a field removal requires both `approve` and `clear`.
+* `resource_grants_sha256` is an opaque lowercase SHA-256 digest of the approved manifest pin,
+  the resource prefix and the sorted console assignments for this resource. It lets a provider
+  detect changes to the proposer's authorization without receiving the staff list.
+
+Accounts requires both claims on resource requests. Deploy Administration first, then Accounts.
+Other providers that authorize only the single routed capability can ignore the extra claims.
+For writes, also require `body_sha256` for the exact JSON request bytes
 and `request_id` matching the body's UUID. Validate before acting. The browser includes a reviewed
 `manifestSha256` in its request to the console. Only the following fields go to the provider.
 

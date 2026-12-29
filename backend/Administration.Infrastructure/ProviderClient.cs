@@ -55,7 +55,22 @@ public sealed class ProviderClient(IHttpClientFactory factory, TimeProvider cloc
             ["capability"] = capability, ["jti"] = Guid.NewGuid().ToString("D")
         };
         if (capability != "manifest")
-            claims["manifest_sha256"] = provider.ManifestSha256.ToLowerInvariant();
+        {
+            var pin = provider.ManifestSha256.ToLowerInvariant();
+            claims["manifest_sha256"] = pin;
+            // The routed capability alone cannot express prerequisites such as also holding
+            // the proposed operation during an approval. Never send other operators' identities.
+            var prefix = capability[..(capability.IndexOf('.') + 1)];
+            var grants = provider.Grants.Select(g => new
+                {
+                    g.Subject, Actions = g.Permissions.Where(p => p.StartsWith(prefix, StringComparison.Ordinal))
+                        .Select(p => p[prefix.Length..]).Order(StringComparer.Ordinal).ToArray()
+                })
+                .Where(g => g.Actions.Length > 0).OrderBy(g => g.Subject, StringComparer.Ordinal).ToArray();
+            var actor = grants.SingleOrDefault(g => g.Subject == subject) ?? throw Rejection.Unavailable();
+            claims["resource_permissions"] = string.Join(' ', actor.Actions);
+            claims["resource_grants_sha256"] = Digest(JsonSerializer.SerializeToUtf8Bytes(new { pin, prefix, grants }));
+        }
         if (change != null)
         {
             var payload = JsonSerializer.SerializeToUtf8Bytes(change, Wire);
