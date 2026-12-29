@@ -2,7 +2,7 @@
 
 This offline tool handles **one Accounts product and one empty Administration queue** at a time.
 It works with Accounts through `20261226185613_UrgentReports` and Administration through
-`20261229063948_ReportReceipts`. Use the same reviewed revision of [the tool](../tools/legacy-items)
+`20261229073029_RotateDispatch`. Use the same reviewed revision of [the tool](../tools/legacy-items)
 at both ends. The latest migration ID must match each pin. Restore the matching backup to an isolated
 database for rehearsal. A different release needs a reviewed adapter and a fresh rehearsal.
 

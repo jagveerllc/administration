@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 
 export const source = '20261226185613_UrgentReports'
-export const target = '20261229063948_ReportReceipts'
+export const target = '20261229073029_RotateDispatch'
 export const format = 'administration.legacy-items.v1'
 
 export const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
