@@ -50,7 +50,8 @@ someone else can review.
 
 Copy [the public example](../examples/support.json) to `secrets/support.json`. Match the private
 queue IDs, names, issuer and source URL. Use an actively monitored mailbox. Leave out providers,
-reviewer lists, dispatch settings, retention and item keys. The public site ignores them. For optional member history, configure
+reviewer lists, dispatch settings, retention and item keys. The public site ignores them. `Support.TermsUrl` and
+`Support.PrivacyUrl` are linked at its foot. The privacy policy should say what Support keeps and for how long. For optional member history, configure
 the [dedicated client](../identity/README.md#optional-support-sign-in). For Team appeals add
 `Support.Ownership` with an HTTPS `Origin` for Accounts, `InstanceId` and a unique Base64
 `OwnerKey` matching Accounts `ProfileSupport:OwnerKey`. Support queries current owner workspace IDs for the signed-in subject and
@@ -125,6 +126,13 @@ and deputy escalation. This receipt alone cannot prove a person saw a page or a 
 notice. Without a relay, notices remain pending. Custodians check `GET /api/cases/health` for
 pending counts, overdue work and per-instance propagation. Test an offline relay and repeated delivery.
 
+Turn on `Support.DispatchRecipients` for a relay that knows people by their subject, such as
+[Accounts](https://github.com/jagveerllc/accounts/blob/main/docs/administration.md), which sends the emails itself. Each notice
+then has `recipients`: a list of `{ "subject", "audience" }`, where the audience is `staff`, `applicant` or `owner`. An alert is
+for the reviewers who may open the case (only the specialists of its queue when it needs one), and never for someone whose own
+case or content it is, unless one person reviews everything. A response is for the members who can read it in Support.
+Guests aren't in the list: they have a recovery key and the site's page.
+
 Provide all Base64 keys on one line without whitespace. The worker alternates new urgent,
 overdue and deputy alerts with queued notices and retries. It claims each notice for 15 seconds
 before sending. A failed request goes to the back of the retry queue. A dispatch pass attempts
@@ -180,6 +188,8 @@ Public registration can include a server-only `Support.HistoryOnly` array of oth
 instance IDs. This requires member sign-in. The intake directory omits them, and opening a new
 case for an unlisted ID is rejected. An authenticated participant can still respond to their existing
 case. This setting does not grant access to the operator desk or authorize a Team member by itself.
+Where one file describes both sites, as in the chart, name a queue in both `Support.Queues` and `Support.HistoryOnly`: the
+console works on its cases, and the public site doesn't list it.
 
 During replay the feed suppresses an obsolete restore when the same item has a later restriction.
 The journal retains the original decisions. A final authorized restore still takes effect at its

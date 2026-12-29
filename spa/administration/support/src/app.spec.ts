@@ -13,6 +13,7 @@ const config = {
     { id: 'board', name: 'Notices' },
   ],
   fallbackEmail: 'support@example.test',
+  privacyUrl: 'https://example.test/privacy',
   clientId: null,
 };
 const ticket = {
@@ -78,6 +79,11 @@ describe('Guest support', () => {
   }
   it('treats referral values as text, clears navigation and never uses a key from the URL', async () => {
     await start('?kind=report&instance=board&reference=%3Cimg%3E&key=' + key);
+    expect([...root.querySelectorAll('footer a')].map((a) => a.textContent)).toEqual([
+      'support@example.test',
+      'Privacy',
+      'Source code',
+    ]);
     expect(location.search).toBe('');
     expect(root.querySelector<HTMLInputElement>('#reference')?.value).toBe('<img>');
     expect(root.querySelector<HTMLSelectElement>('#service')?.value).toBe('board');

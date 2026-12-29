@@ -8,6 +8,9 @@ public sealed class SupportSettings
     public bool Enabled { get; init; }
     public bool Public { get; init; }
     public string? FallbackEmail { get; init; }
+    // Linked at the foot of the public site, which asks people for what they write and how to reach them.
+    public string? TermsUrl { get; init; }
+    public string? PrivacyUrl { get; init; }
     public ReviewerOptions? Review { get; init; }
     public OwnershipOptions? Ownership { get; init; }
     public string? DispatchUrl { get; init; }
@@ -24,11 +27,13 @@ public sealed class SupportSettings
     public bool Staff(string subject) => Enabled && !Public && Queues.Any(q => q.Reviewers.Contains(subject));
     public CaseQueue Queue(string instance) => Queues.FirstOrDefault(q => q.Id == instance) ?? throw Rejection.Unavailable();
 
-    // One file can describe both surfaces. The public one keeps no reviewers, keys or addresses of products.
+    // One file can describe both surfaces. The public one keeps no reviewers, keys or addresses of products, and doesn't offer a
+    // queue that is in HistoryOnly.
     public SupportSettings ForMembers() => new()
     {
-        Enabled = Enabled, Public = true, FallbackEmail = FallbackEmail, Ownership = Ownership, MemberClientId = MemberClientId,
-        MemberAudience = MemberAudience, HistoryOnly = HistoryOnly, Queues = [.. Queues.Select(q => new CaseQueue { Id = q.Id, Name = q.Name })]
+        Enabled = Enabled, Public = true, FallbackEmail = FallbackEmail, TermsUrl = TermsUrl, PrivacyUrl = PrivacyUrl,
+        Ownership = Ownership, MemberClientId = MemberClientId, MemberAudience = MemberAudience, HistoryOnly = HistoryOnly,
+        Queues = [.. Queues.Where(q => !HistoryOnly.Contains(q.Id)).Select(q => new CaseQueue { Id = q.Id, Name = q.Name })]
     };
 
     // Ownership and HistoryOnly are the public surface's. The operators' ignores them.
@@ -41,6 +46,8 @@ public sealed class SupportSettings
         }
         Require(Enabled && Queues.Length > 0 && (!Public || registration.Providers.Length == 0));
         Require(FallbackEmail != null && MailAddress.TryCreate(FallbackEmail, out var address) && address.Address == FallbackEmail);
+        Require(new[] { TermsUrl, PrivacyUrl }.All(link => link == null ||
+            Uri.TryCreate(link, UriKind.Absolute, out var page) && page.Scheme == "https" && page.UserInfo.Length == 0));
         Require(MemberClientId == null || Protocol.Id(MemberClientId) && MemberClientId != registration.ClientId);
         Require(Protocol.Id(MemberAudience) && MemberAudience != registration.Audience);
         var keys = registration.Providers.Select(p => Convert.ToHexString(Convert.FromBase64String(p.SigningKey))).ToHashSet();

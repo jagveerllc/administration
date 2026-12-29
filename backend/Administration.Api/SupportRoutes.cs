@@ -17,7 +17,7 @@ internal static class SupportRoutes
             var api = host.MapGroup("/api/support").RequireRateLimiting("intake");
             api.MapGet("/config", () => new
             {
-                registration.SourceUrl, registration.Authority, settings.FallbackEmail,
+                registration.SourceUrl, registration.Authority, settings.FallbackEmail, settings.TermsUrl, settings.PrivacyUrl,
                 ClientId = settings.MemberClientId,
                 Instances = settings.Queues.Select(q => new InstanceSummary(q.Id, q.Name))
             });

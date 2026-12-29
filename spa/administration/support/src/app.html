@@ -561,6 +561,14 @@
     </p>
   }
   @if (api.config(); as config) {
-    <a [href]="config.sourceUrl" target="_blank" rel="noopener noreferrer" i18n>Source code</a>
+    <p class="flex flex-wrap gap-x-5 gap-y-1">
+      @if (config.termsUrl; as terms) {
+        <a [href]="terms" i18n>Terms</a>
+      }
+      @if (config.privacyUrl; as privacy) {
+        <a [href]="privacy" i18n>Privacy</a>
+      }
+      <a [href]="config.sourceUrl" target="_blank" rel="noopener noreferrer" i18n>Source code</a>
+    </p>
   }
 </footer>
