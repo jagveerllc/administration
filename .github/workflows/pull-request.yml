@@ -1,73 +1,79 @@
-name: Verify Administration
+# Tests a pull request, from anyone, on GitHub's machines. What runs is code that nobody has read yet, so this job can read
+# the repository and nothing else: no secret, no cloud, no shared cache. Never give it more, and never use
+# `pull_request_target`. The other checks and every image are built on Cloud Build, which a pull request can't start.
+name: pull request
+
 on: pull_request
+
 permissions:
   contents: read
+
 concurrency:
-  group: administration-${{ github.event.number }}
+  group: pull request ${{ github.event.number }}
   cancel-in-progress: true
 
 jobs:
-  verify:
+  server:
+    # GitHub's machines are free for public repositories only.
+    if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    services:
-      postgres:
-        image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
-        env:
-          POSTGRES_PASSWORD: ephemeral
-          POSTGRES_DB: operations
-        ports: ['127.0.0.1:5432:5432']
-        options: >-
-          --health-cmd "pg_isready -U postgres -d operations"
-          --health-interval 5s --health-timeout 3s --health-retries 15
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: backend
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      - name: PostgreSQL
+        run: |
+          docker run -d --name postgres -p 127.0.0.1:5432:5432 -e POSTGRES_USER=administration -e POSTGRES_PASSWORD=administration \
+            mirror.gcr.io/library/postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325 \
+            -c max_connections=300
+          timeout 60 bash -c 'until docker exec postgres pg_isready -q -h 127.0.0.1; do sleep 1; done'
+          app=administration
+          echo "${app^^}_TEST_POSTGRES=Host=localhost;Port=5432;Database=$app;Username=$app;Password=$app" >> "$GITHUB_ENV"
+      # The machine has several versions, and the newest is not the one of the images.
+      - name: Use .NET 10
+        run: |
+          echo '{ "sdk": { "version": "10.0.100", "rollForward": "latestFeature" } }' > global.json
+      # The versions of the lock files, and none with a known serious hole, as on Cloud Build.
+      - name: Restore
+        run: dotnet restore --locked-mode -p:NuGetAudit=true -p:NuGetAuditMode=all -warnaserror:NU1903,NU1904
+      - name: Build
+        run: dotnet build --configuration Release --no-restore
+      - name: No missing migration
+        run: scripts/check-migrations.sh --configuration Release --no-build
+      - name: Test
+        run: dotnet test --configuration Release --no-build
+
+  web:
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: spa/administration
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The version of the images. Nothing is taken from a cache.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
           package-manager-cache: false
-      - name: Check example provider and identity template
+      # Arxtic's document schema and Chaox's player.
+      - name: The repository's own packages for the web app
+        working-directory: .
         run: |
-          node --test examples/bulletin.test.mjs tools/legacy-items/mapping.test.mjs tools/evidence/evidence.test.mjs
-          python3 -B -m unittest discover -s identity
-          python3 -I -B -m unittest discover -s tools/relay
-          python3 -I -B -m unittest discover -s tools/inspection
-          python3 -I -B -m unittest discover -s tools/privacy
-      - name: Test API on PostgreSQL
-        env:
-          ADMINISTRATION_TEST_POSTGRES: Host=127.0.0.1;Database=operations;Username=postgres;Password=ephemeral
-        run: |
-          dotnet restore backend/Administration.slnx --locked-mode
-          dotnet test backend/Administration.slnx --no-restore -c Release
-          dotnet backend/Administration.Api/bin/Release/net10.0/Administration.Api.dll inspect north examples/manifest.json
-      - name: Verify an isolated restore against the current migration chain
-        env:
-          RECOVERY_TEST_CONTAINER: ${{ job.services.postgres.id }}
-        run: node --test tools/recovery/restore.test.mjs
-      - name: Check operator interface
-        working-directory: spa/administrator
-        run: |
-          npm ci --no-audit --no-fund
-          npm run format:check
-          npm run lint
-          npm run typecheck
-          npm test -- --watch=false
-          npm run test:support -- --watch=false
-          npm run build
-          npm run build:support
-      - name: Verify migrated database grants and both origins with dedicated logins
-        env:
-          INSTALLATION_TEST_CONTAINER: ${{ job.services.postgres.id }}
-          TEST_STATIC: "1"
-        run: |
-          test -n "$INSTALLATION_TEST_CONTAINER"
-          node --test examples/installation.test.mjs
-      - name: Check self-host packaging
-        run: |
-          POSTGRES_PASSWORD=ephemeral docker compose --profile support config -q
-          helm lint --strict charts/administration --set image=administration:test,supportSecret=support-public
-          python3 -I -B -m unittest discover -s charts/tests
-          docker build --build-arg REVISION="$GITHUB_SHA" --tag administration:test .
-          docker run --rm -v "$PWD/examples:/examples:ro" administration:test inspect north /examples/manifest.json
+          for package in packages/doc-core player; do
+            [ ! -d "$package" ] || (cd "$package" && npm ci --no-audit --no-fund && npm test && npm run build)
+          done
+      - run: npm ci --no-audit --no-fund
+      - run: npm run lint
+      - run: npm run format:check
+      - run: npm run typecheck
+      - run: npm run i18n:check --if-present
+      - run: npm test -- --watch=false
+      - run: npm run build

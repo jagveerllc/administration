@@ -11,7 +11,7 @@ python3 -I -B -m unittest discover -s tools/relay
 python3 -I -B -m unittest discover -s tools/inspection
 python3 -I -B -m unittest discover -s tools/privacy
 python3 -I -B -m unittest discover -s charts/tests
-cd spa/administrator
+cd spa/administration
 npm ci
 npm run typecheck
 npm run lint
@@ -61,7 +61,7 @@ dotnet run --project backend/Administration.Api -- migrate
 dotnet run --project backend/Administration.Api -- --urls http://localhost:5290
 ```
 
-Run `npm start` in `spa/administrator` in another shell. Use the root of
+Run `npm start` in `spa/administration` in another shell. Use the root of
 `http://localhost:4200/` for the sign-in callback. The Angular dev server proxies API requests.
 
 Keep product-specific rules in providers. Include a denied case and retry behavior for new operations.

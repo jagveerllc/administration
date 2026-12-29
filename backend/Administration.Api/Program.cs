@@ -4,10 +4,15 @@ using Administration.Application;
 using Administration.Domain;
 using Administration.Infrastructure;
 using FluentValidation;
+using Jagveer.Platform.Runtime.Database;
+using Jagveer.Platform.Runtime.Hosting;
+using Jagveer.Platform.Runtime.RateLimits;
 using MediatR;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 
 if (args is ["inspect", var instanceId, var filePath])
@@ -22,6 +27,20 @@ if (Environment.GetEnvironmentVariable("ADMINISTRATION_CONFIG") is { Length: > 0
     // Mounted secrets are mandatory when configured. Restart all replicas after a grant or key change.
     builder.Configuration.AddJsonFile(file, optional: false, reloadOnChange: false).AddEnvironmentVariables();
 }
+// The migration needs the database's settings and no others.
+if (args is ["migrate"])
+{
+    if (builder.Configuration["ADMINISTRATION_STAGED"] == "true")
+        throw new InvalidOperationException("Schema changes require a separate migration process.");
+    builder.Configuration["Database:Migrate"] = nameof(MigrateMode.Only);
+}
+builder.Services.AddDatabase<OperationsDb>(builder.Configuration);
+// Contexts apart from the request's: the journal keeps a record even when the change it is about fails.
+builder.Services.AddSingleton<IDbContextFactory<OperationsDb>>(provider => new PooledDbContextFactory<OperationsDb>(
+    new DbContextOptionsBuilder<OperationsDb>().UseApplicationServiceProvider(provider)
+        .UseNpgsql(provider.GetRequiredService<IOptions<DatabaseOptions>>().Value.ConnectionString).Options));
+if (await builder.MigrateOnlyAsync()) return;
+
 var settings = builder.Configuration.GetRequiredSection("Administration").Get<Registration>(o => o.ErrorOnUnknownConfiguration = true)
     ?? throw new InvalidOperationException("Administration configuration is required.");
 settings.Validate(builder.Environment.IsDevelopment());
@@ -35,8 +54,6 @@ var staged = builder.Configuration["ADMINISTRATION_STAGED"] switch
     "false" or null => false,
     _ => throw new InvalidOperationException("ADMINISTRATION_STAGED must be true or false.")
 };
-if (staged && args is ["migrate"])
-    throw new InvalidOperationException("Schema changes require a separate migration process.");
 var surface = Environment.GetEnvironmentVariable("ADMINISTRATION_SURFACE");
 if (surface != null && surface != (support.Public ? "support" : "operator"))
     throw new InvalidOperationException("Registration does not match the selected surface.");
@@ -79,12 +96,9 @@ if (support.Enabled && !support.Public)
     }).RemoveAllLoggers().ConfigurePrimaryHttpMessageHandler(() =>
         new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, UseProxy = false });
 }
-var connection = builder.Configuration.GetConnectionString("Administration");
-if (string.IsNullOrWhiteSpace(connection)) throw new InvalidOperationException("ConnectionStrings:Administration is required.");
-
 builder.Services.AddSingleton(settings);
 builder.Services.AddSingleton(TimeProvider.System);
-builder.Services.AddDbContextFactory<OperationsDb>(o => o.UseNpgsql(connection));
+builder.Services.AddHosting<OperationsDb>(builder.Configuration);
 builder.Services.AddScoped<IJournal, Journal>();
 builder.Services.AddScoped<IProviderClient, ProviderClient>();
 builder.Services.AddSingleton<IValidator<Change>, ChangeValidator>();
@@ -132,8 +146,12 @@ builder.Services.AddRateLimiter(o =>
 {
     o.RejectionStatusCode = 429;
     o.AddPolicy("intake", context => RateLimitPartition.GetFixedWindowLimiter(
-        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        RateLimitSetup.AddressOf(context),
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 120, Window = TimeSpan.FromMinutes(1) }));
+    // A new case alerts a person, and needs no account.
+    o.AddPolicy("open", context => RateLimitPartition.GetFixedWindowLimiter(
+        RateLimitSetup.AddressOf(context),
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromHours(1) }));
     o.AddPolicy("operator", context => RateLimitPartition.GetFixedWindowLimiter(
         context.User.FindFirstValue("sub") ?? "anonymous",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 120, Window = TimeSpan.FromMinutes(1) }));
@@ -147,12 +165,19 @@ builder.Services.ConfigureHttpJsonOptions(o =>
 });
 var issuerOrigin = new Uri(settings.Authority).GetLeftPart(UriPartial.Authority);
 var app = builder.Build();
-if (args is ["migrate"])
-{
-    await using var scope = app.Services.CreateAsyncScope();
-    await scope.ServiceProvider.GetRequiredService<OperationsDb>().Database.MigrateAsync();
-    return;
-}
+// A missing database stops the start instead of the first request.
+_ = app.Services.GetRequiredService<IOptions<DatabaseOptions>>().Value.ConnectionString;
+app.UseHosting();
+// The products' servers call a port of their own. Then no mistake in the routing to the other one can publish these addresses.
+if (builder.Configuration.GetValue<int?>("ADMINISTRATION_INTERNAL_PORT") is { } internalPort)
+    app.Use((context, next) =>
+    {
+        var path = context.Request.Path;
+        var service = path.StartsWithSegments("/internal");
+        if (context.Connection.LocalPort == internalPort ? service || path.StartsWithSegments("/health") : !service) return next(context);
+        context.Response.StatusCode = StatusCodes.Status404NotFound;
+        return Task.CompletedTask;
+    });
 app.Use(async (context, next) =>
 {
     context.Response.Headers.CacheControl = "no-store";

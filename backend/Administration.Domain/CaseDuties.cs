@@ -11,12 +11,12 @@ public static class CaseDuties
     public static bool Handles(string action) => action.StartsWith("deadline/", StringComparison.Ordinal)
         || action.StartsWith("complete/", StringComparison.Ordinal) || action == "lift-restriction";
 
-    public static IEnumerable<string> Steps(SupportCase ticket, string subject, DateTime now)
+    public static IEnumerable<string> Steps(SupportCase ticket, string subject, DateTime now, bool sole = false)
     {
-        if (ticket.RedactedAt != null || ticket.Owner == subject || ticket.Applicant == subject) yield break;
+        if (ticket.RedactedAt != null || !sole && (ticket.Owner == subject || ticket.Applicant == subject)) yield break;
         // After an independent appeal decision the original specialist can propose a
         // restoration. Only another eligible specialist may approve it.
-        var ownAppeal = ticket.Appealed && ticket.DecidedBy == subject;
+        var ownAppeal = !sole && ticket.Appealed && ticket.DecidedBy == subject;
         foreach (var kind in Kinds)
         {
             var pending = ticket.Pending().SingleOrDefault(k => k.Category == "duty-" + kind);
@@ -31,19 +31,19 @@ public static class CaseDuties
             if (ownAppeal) continue;
             yield return "complete/" + kind;
             if (kind != "restoration" || ticket.Status != "closed" || ticket.Restriction != true ||
-                now < pending.DueAt || ticket.DecidedBy == subject || ticket.Held) continue;
+                now < pending.DueAt || !sole && ticket.DecidedBy == subject || ticket.Held) continue;
             var proposal = ticket.History.Where(e => e.Staff && e.Action == "deadline/restoration")
                 .OrderByDescending(e => e.Revision).FirstOrDefault();
-            if (proposal != null && proposal.Subject != subject &&
+            if (proposal != null && (sole || proposal.Subject != subject) &&
                 !ticket.History.Any(e => e.Revision > proposal.Revision && e.Action is "appeal" or "hold" or "release"))
                 yield return "lift-restriction";
         }
     }
 
-    public static void Apply(SupportCase ticket, CaseAction request, string subject, DateTime now)
+    public static void Apply(SupportCase ticket, CaseAction request, string subject, DateTime now, bool sole = false)
     {
         if (request.Revision != ticket.Revision) throw SupportCase.Stale();
-        if (!Steps(ticket, subject, now).Contains(request.Action)) throw Rejection.Unavailable();
+        if (!Steps(ticket, subject, now, sole).Contains(request.Action)) throw Rejection.Unavailable();
         if (request.Action.StartsWith("deadline/", StringComparison.Ordinal))
         {
             if (request.Deadline is not { } due || due.UtcDateTime < ticket.ReceivedAt ||

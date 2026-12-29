@@ -55,6 +55,28 @@ namespace Administration.Infrastructure.Migrations
                     b.ToTable("Clocks");
                 });
 
+            modelBuilder.Entity("Administration.Domain.CaseCopy", b =>
+                {
+                    b.Property<Guid>("RequestId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("At")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("CaseId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Content")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("RequestId");
+
+                    b.HasIndex("CaseId");
+
+                    b.ToTable("Copies");
+                });
+
             modelBuilder.Entity("Administration.Domain.CaseEntry", b =>
                 {
                     b.Property<Guid>("RequestId")
@@ -405,6 +427,15 @@ namespace Administration.Infrastructure.Migrations
                     b.HasOne("Administration.Domain.SupportCase", null)
                         .WithMany("Clocks")
                         .HasForeignKey("CaseId");
+                });
+
+            modelBuilder.Entity("Administration.Domain.CaseCopy", b =>
+                {
+                    b.HasOne("Administration.Domain.SupportCase", null)
+                        .WithMany()
+                        .HasForeignKey("CaseId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Administration.Domain.CaseEntry", b =>

@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging.Abstractions;
 using System.Net;
 using Administration.Application;
 using Administration.Domain;
@@ -51,7 +52,7 @@ public sealed class CaseMaintenanceTests
         };
         public string Queue => _settings.Queues[0].Id;
         private CaseDesk Desk(OperationsDb db) =>
-            new(db, _settings, clock, new Journal(_factory, clock), new TeamOwnership(_settings, sink));
+            new(db, _settings, clock, new Journal(_factory, clock), new TeamOwnership(_settings, sink), NullLogger<CaseDesk>.Instance);
         public Guid Id { get; private set; }
         public async Task Report()
         {

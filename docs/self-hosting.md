@@ -142,7 +142,7 @@ For example, inspect these lists from the corresponding build stage before packa
 ```sh
 for surface in administrator support; do
   printf '%s\n' "$surface"
-  find "spa/administrator/dist/$surface/browser" -maxdepth 1 -type f ! -name index.html -printf '/%f\n' | sort
+  find "spa/administration/dist/$surface/browser" -maxdepth 1 -type f ! -name index.html -printf '/%f\n' | sort
 done
 ```
 

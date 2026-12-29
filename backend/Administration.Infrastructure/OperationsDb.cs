@@ -12,6 +12,7 @@ public sealed class OperationsDb(DbContextOptions<OperationsDb> options) : DbCon
     public DbSet<SupportCase> Cases => Set<SupportCase>();
     public DbSet<DuplicateReport> Duplicates => Set<DuplicateReport>();
     public DbSet<CaseEntry> Entries => Set<CaseEntry>();
+    public DbSet<CaseCopy> Copies => Set<CaseCopy>();
     public DbSet<CaseClock> Clocks => Set<CaseClock>();
     public DbSet<WorkNotice> Notices => Set<WorkNotice>();
     public DbSet<ItemDecision> Decisions => Set<ItemDecision>();
@@ -31,6 +32,9 @@ public sealed class OperationsDb(DbContextOptions<OperationsDb> options) : DbCon
         model.Entity<CaseClock>().Property(x => x.Id).ValueGeneratedNever();
         model.Entity<CaseEntry>().HasKey(x => x.RequestId);
         model.Entity<CaseEntry>().HasIndex(x => new { x.CaseId, x.Revision }).IsUnique();
+        model.Entity<CaseCopy>().HasKey(x => x.RequestId);
+        model.Entity<CaseCopy>().Property(x => x.RequestId).ValueGeneratedNever();
+        model.Entity<CaseCopy>().HasOne<SupportCase>().WithMany().HasForeignKey(x => x.CaseId);
         model.Entity<CaseClock>().HasIndex(x => x.DueAt);
         model.Entity<WorkNotice>().HasIndex(x => new { x.CaseId, x.Revision, x.Topic }).IsUnique();
         model.Entity<WorkNotice>().HasIndex(x => new { x.DeliveredAt, x.CreatedAt });

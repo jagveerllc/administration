@@ -31,6 +31,11 @@
                 "input": "public"
               },
               {
+                "glob": "new-version.js",
+                "input": "node_modules/@jagveerllc/platform/start",
+                "output": "/"
+              },
+              {
                 "glob": "*-wght-normal.woff2",
                 "input": "node_modules/@fontsource-variable/inter/files",
                 "output": "fonts"
@@ -152,6 +157,11 @@
               {
                 "glob": "**/*",
                 "input": "support/public"
+              },
+              {
+                "glob": "new-version.js",
+                "input": "node_modules/@jagveerllc/platform/start",
+                "output": "/"
               },
               {
                 "glob": "*-wght-normal.woff2",

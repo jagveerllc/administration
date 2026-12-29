@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging.Abstractions;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -68,7 +69,7 @@ public sealed class AppealTests
             await using var scope = app.Services.CreateAsyncScope();
             var services = scope.ServiceProvider;
             var desk = new CaseDesk(services.GetRequiredService<OperationsDb>(), settings, TimeProvider.System,
-                services.GetRequiredService<IJournal>(), new TeamOwnership(settings, accounts));
+                services.GetRequiredService<IJournal>(), new TeamOwnership(settings, accounts), NullLogger<CaseDesk>.Instance);
             return action == null ? await desk.Read(id, viewer, default) : await desk.Act(id, viewer, action, default);
         }
         async Task<CasePage> History()
@@ -76,7 +77,7 @@ public sealed class AppealTests
             await using var scope = app.Services.CreateAsyncScope();
             var services = scope.ServiceProvider;
             var desk = new CaseDesk(services.GetRequiredService<OperationsDb>(), settings, TimeProvider.System,
-                services.GetRequiredService<IJournal>(), new TeamOwnership(settings, accounts));
+                services.GetRequiredService<IJournal>(), new TeamOwnership(settings, accounts), NullLogger<CaseDesk>.Instance);
             return await desk.List(member, null, null, null, default);
         }
         async Task<Guid> Report()

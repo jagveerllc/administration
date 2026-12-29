@@ -1,4 +1,5 @@
 using System.Net.Http.Json;
+using System.Text.Json.Serialization;
 using Administration.Application;
 using Administration.Domain;
 using Microsoft.EntityFrameworkCore;
@@ -56,7 +57,8 @@ public sealed class CaseMaintenance(IDbContextFactory<OperationsDb> factory, Tim
             }
         }
         var alertCutoff = now.AddMinutes(-5);
-        var unclaimed = await Unacknowledged(db, queues)
+        // One reviewer has had the alert already, and has no deputy.
+        var unclaimed = settings.SoleReviewer ? [] : await Unacknowledged(db, queues)
             .Where(n => n.CreatedAt <= alertCutoff && !db.Notices.Any(d =>
                 d.CaseId == n.CaseId && d.Revision == n.Revision && d.Topic == "deputy"))
             .OrderBy(n => n.CreatedAt).Take(100).ToArrayAsync(ct);
@@ -66,6 +68,7 @@ public sealed class CaseMaintenance(IDbContextFactory<OperationsDb> factory, Tim
                 Instance = alert.Instance, CaseId = alert.CaseId, Revision = alert.Revision,
                 Topic = "deputy", CreatedAt = now
             });
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
         if (settings.RetentionDays is { } days)
         {
             var cutoff = now.AddDays(-days);
@@ -75,6 +78,9 @@ public sealed class CaseMaintenance(IDbContextFactory<OperationsDb> factory, Tim
                     c.Restriction != true && !c.Clocks.Any(k => k.ClosedAt == null) &&
                     !db.Notices.Any(n => n.CaseId == c.Id && n.DeliveredAt == null))
                 .OrderBy(c => c.ClosedAt).Take(50).ToArrayAsync(ct);
+            var ids = expired.Select(c => c.Id).ToArray();
+            // Without loading them, because of their pictures.
+            if (ids.Length > 0) await db.Copies.Where(c => ids.Contains(c.CaseId)).ExecuteDeleteAsync(ct);
             foreach (var ticket in expired)
             {
                 ticket.Applicant = ticket.Owner = ticket.Contact = ticket.AccessHash = null;
@@ -89,6 +95,7 @@ public sealed class CaseMaintenance(IDbContextFactory<OperationsDb> factory, Tim
             }
         }
         await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
     }
 
     private async Task Dispatch(string[] queues, CancellationToken ct)
@@ -121,13 +128,13 @@ public sealed class CaseMaintenance(IDbContextFactory<OperationsDb> factory, Tim
                 .ExecuteUpdateAsync(update => update.SetProperty(n => n.LastAttemptAt, attempted), ct);
             if (claimed == 0) continue;
             // The receiver must deduplicate the durable notice ID. Never send addresses, reasons, URLs or message bodies.
+            // A receiver that knows people by their subject can be told whom a response is for.
             using var request = new HttpRequestMessage(HttpMethod.Post, settings.DispatchUrl);
             request.Headers.Add("X-Dispatch-Key", settings.DispatchKey);
             request.Headers.Add("Idempotency-Key", notice.Id.ToString("D"));
-            request.Content = JsonContent.Create(new
-            {
-                notice.Id, notice.CaseId, notice.Revision, notice.Instance, notice.Topic, notice.CreatedAt
-            });
+            var recipients = settings.DispatchRecipients && notice.Topic == "response" ? await Recipients(db, notice, ct) : null;
+            request.Content = JsonContent.Create(new Notice(
+                notice.Id, notice.CaseId, notice.Revision, notice.Instance, notice.Topic, notice.CreatedAt, recipients));
             try
             {
                 using var response = await client.SendAsync(request, budget.Token);
@@ -138,6 +145,24 @@ public sealed class CaseMaintenance(IDbContextFactory<OperationsDb> factory, Tim
             catch (HttpRequestException) { continue; }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { continue; }
         }
+    }
+
+    private sealed record Recipient(string Subject, string Audience);
+    private sealed record Notice(Guid Id, Guid CaseId, int Revision, string Instance, string Topic, DateTime CreatedAt,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Recipient[]? Recipients);
+
+    // Who can read the message in Support now. A guest has a key instead, and hears nothing.
+    private static async Task<Recipient[]> Recipients(OperationsDb db, WorkNotice notice, CancellationToken ct)
+    {
+        var sent = await db.Entries.Where(e => e.CaseId == notice.CaseId && e.Revision == notice.Revision)
+            .Select(e => new { e.Audience, e.Action }).SingleOrDefaultAsync(ct);
+        var people = await db.Cases.Where(c => c.Id == notice.CaseId).Select(c => new { c.Applicant, c.Owner }).SingleAsync(ct);
+        var found = new List<Recipient>();
+        if (sent?.Audience == "owner" && people.Owner != null) found.Add(new(people.Owner, "owner"));
+        // The owner gets the decision's words. Whoever reported the item only learns that there is one.
+        if (people.Applicant != null && (sent?.Audience == "applicant" || sent?.Action == "restrict"))
+            found.Add(new(people.Applicant, "applicant"));
+        return found.ToArray();
     }
 
     private static IEnumerable<WorkNotice> Alternate(WorkNotice[] fresh, WorkNotice[] backlog)

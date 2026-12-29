@@ -1,9 +1,9 @@
 FROM --platform=$BUILDPLATFORM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS browser
 WORKDIR /src
-COPY spa/administrator/package*.json ./
+COPY spa/administration/package*.json ./
 RUN npm ci --no-audit --no-fund
-COPY spa/administrator/ ./
-RUN npm run build && npm run build:support
+COPY spa/administration/ ./
+RUN npm run build
 
 FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0@sha256:20ea3ff66cb468380b277c332b64cf816a385e44179a11f43fbd9385de4b0f60 AS api
 WORKDIR /src

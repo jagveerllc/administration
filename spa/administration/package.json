@@ -7,17 +7,15 @@
   "scripts": {
     "ng": "ng",
     "start": "ng serve administrator",
-    "build": "ng build administrator",
+    "build": "ng build administrator && ng build support",
     "watch": "ng build administrator --watch --configuration development",
-    "test": "ng test administrator",
+    "test": "ng test",
     "format": "prettier --write \"{src,support/src,shared}/**/*.{ts,html,css}\"",
     "format:check": "prettier --check \"{src,support/src,shared}/**/*.{ts,html,css}\"",
-    "lint": "ng lint administrator && ng lint support",
+    "lint": "ng lint",
     "lint:fix": "ng lint --fix",
     "typecheck": "tsc -p tsconfig.app.json --noEmit && tsc -p tsconfig.spec.json --noEmit && tsc -p support/tsconfig.app.json --noEmit && tsc -p support/tsconfig.spec.json --noEmit",
-    "start:support": "ng serve support --port 4201",
-    "test:support": "ng test support",
-    "build:support": "ng build support"
+    "start:support": "ng serve support --port 4201"
   },
   "prettier": {
     "printWidth": 100,

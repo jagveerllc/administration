@@ -5,13 +5,15 @@ using System.Text.Json;
 using Administration.Application;
 using Administration.Domain;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace Administration.Infrastructure;
 
 public sealed record CasePage(CaseView[] Items, string? NextCursor, bool CanReadCaseHealth);
 public sealed record Viewer(string? Subject, string? Key, bool Staff = false);
 
-public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProvider clock, IJournal audit, TeamOwnership ownership, ItemVerification? verifier = null, ProcessorReceipts? receipts = null)
+public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProvider clock, IJournal audit, TeamOwnership ownership,
+    ILogger<CaseDesk> log, ItemVerification? verifier = null, ProcessorReceipts? receipts = null)
 {
     private DateTime Now => clock.GetUtcNow().UtcDateTime;
     private IQueryable<SupportCase> Loaded => db.Cases.Include(c => c.History).Include(c => c.Clocks).AsSplitQuery();
@@ -24,7 +26,7 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
         (c.Owner == v.Subject || c.Owner.StartsWith("workspace/", StringComparison.Ordinal));
     private CaseView View(SupportCase c, Viewer v)
     {
-        var view = c.View(v.Subject, v.Staff, Custody(c, v), Now, Owner(c, v));
+        var view = c.View(v.Subject, v.Staff, Custody(c, v), Now, Owner(c, v), settings.SoleReviewer);
         if (!v.Staff) return view;
         var queue = settings.Queue(c.Instance);
         var link = CanLink(c, v, queue);
@@ -35,7 +37,7 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
             Actions = (link ? view.Actions.Append("link-item") : view.Actions)
                 .Concat(view.Actions.Contains("verify") && ProcessorReceipts.CanVerifyErasure(c, queue)
                     ? new[] { "verify-erasure" } : [])
-                .Concat(queue.Specialists.Contains(v.Subject) ? CaseDuties.Steps(c, v.Subject!, Now) : []).ToArray()
+                .Concat(queue.Specialists.Contains(v.Subject) ? CaseDuties.Steps(c, v.Subject!, Now, settings.SoleReviewer) : []).ToArray()
         };
     }
 
@@ -52,7 +54,7 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
             (bind && !CanLink(ticket, viewer, queue))) throw Rejection.Unavailable();
         var fact = await verifier.Verify(queue, kind, id, viewer.Subject!, ct);
         if (fact.Author == ticket.Applicant || fact.Author.StartsWith("workspace/", StringComparison.Ordinal) &&
-            (!await ownership.Independent(viewer.Subject!, fact.Author["workspace/".Length..], ct) ||
+            (!await Independent(viewer, fact.Author, ct) ||
              ticket.Applicant != null && !await ownership.Independent(ticket.Applicant, fact.Author["workspace/".Length..], ct)))
             throw Rejection.Unavailable();
         if (!bind && (ticket.Owner != fact.Author || ticket.ItemVersion != fact.Version)) throw SupportCase.Stale();
@@ -62,6 +64,9 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
         ticket.Owner = fact.Author;
     }
 
+    private async Task<bool> Independent(Viewer viewer, string team, CancellationToken ct) =>
+        settings.SoleReviewer || await ownership.Independent(viewer.Subject!, team["workspace/".Length..], ct);
+
     private IQueryable<SupportCase> Scoped(Viewer viewer, bool receipt, string[]? verifiedTeams = null)
     {
         if (viewer.Staff)
@@ -69,7 +74,9 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
             var ordinary = settings.Queues.Where(q => q.Reviewers.Contains(viewer.Subject)).Select(q => q.Id).ToArray();
             var specialist = settings.Queues.Where(q => q.Specialists.Contains(viewer.Subject)).Select(q => q.Id).ToArray();
             if (ordinary.Length == 0) throw new Rejection(403, "no-queue", "No support queues are assigned.");
-            return Loaded.Where(c => ordinary.Contains(c.Instance) && c.Owner != viewer.Subject && c.Applicant != viewer.Subject &&
+            var sole = settings.SoleReviewer;
+            return Loaded.Where(c => ordinary.Contains(c.Instance) &&
+                (sole || c.Owner != viewer.Subject && c.Applicant != viewer.Subject) &&
                 (specialist.Contains(c.Instance) || !c.Clocks.Any(k => k.Category != "report" &&
                     k.Category != "other" && k.Category != "bug" && k.Category != "appeal")));
         }
@@ -97,7 +104,7 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
                 ticket = await Scoped(v, true, [team]).SingleOrDefaultAsync(c => c.Id == id, ct);
         }
         if (ticket != null && v.Staff && ticket.Owner is { } owner && owner.StartsWith("workspace/", StringComparison.Ordinal) &&
-            !await ownership.Independent(v.Subject!, owner["workspace/".Length..], ct)) throw Rejection.Unavailable();
+            !await Independent(v, owner, ct)) throw Rejection.Unavailable();
         if (ticket == null || !v.Staff && v.Key != null && !KeyMatches(v.Key, ticket.AccessHash)) throw Rejection.Unavailable();
         return ticket;
     }
@@ -106,7 +113,35 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
     {
         var ticket = await Find(id, viewer, ct);
         if (viewer.Staff) await audit.Read(viewer.Subject!, ticket.Instance, $"case/{id:D}", ct);
-        return View(ticket, viewer);
+        return await Opened(ticket, viewer, ct);
+    }
+
+    private async Task<CaseView> Opened(SupportCase ticket, Viewer viewer, CancellationToken ct)
+    {
+        var view = View(ticket, viewer);
+        return viewer.Staff ? view with { HasCopies = await db.Copies.AnyAsync(c => c.CaseId == ticket.Id, ct) } : view;
+    }
+
+    // Only for reviewers, and each time on the record: what a person reported can be private or hard to look at.
+    public async Task<CopyView[]> Copies(Guid id, Viewer viewer, CancellationToken ct)
+    {
+        if (!viewer.Staff) throw Rejection.Unavailable();
+        var ticket = await Find(id, viewer, ct);
+        await audit.Read(viewer.Subject!, ticket.Instance, $"case/{id:D}/copies", ct);
+        var copies = await db.Copies.AsNoTracking().Where(c => c.CaseId == id).OrderBy(c => c.At).ThenBy(c => c.RequestId).ToArrayAsync(ct);
+        return copies.Select(c => new CopyView(c.At, JsonSerializer.Deserialize<ReportedCopy>(c.Content)!)).ToArray();
+    }
+
+    // A copy never decides whether a report counts: one that breaks the limits is left out.
+    private void Keep(SupportCase ticket, Guid request, ReportedCopy? copy)
+    {
+        if (copy == null) return;
+        if (!copy.Valid())
+        {
+            log.LogWarning("Left out the copy of report {Request} from {Instance}: it breaks the limits", request, ticket.Instance);
+            return;
+        }
+        db.Copies.Add(new CaseCopy { RequestId = request, CaseId = ticket.Id, At = Now, Content = JsonSerializer.Serialize(copy) });
     }
 
     public async Task<CasePage> List(Viewer viewer, string? instance, string? status, string? cursor, CancellationToken ct)
@@ -126,7 +161,7 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
                 .Where(o => o.StartsWith("workspace/", StringComparison.Ordinal)).Distinct().ToArray();
             var eligible = new System.Collections.Concurrent.ConcurrentDictionary<string, bool>();
             await Parallel.ForEachAsync(teams, new ParallelOptions { MaxDegreeOfParallelism = 5, CancellationToken = ct },
-                async (team, token) => eligible[team] = await ownership.Independent(viewer.Subject!, team["workspace/".Length..], token));
+                async (team, token) => eligible[team] = await Independent(viewer, team, token));
             visible.RemoveAll(c => c.Owner is { } owner && owner.StartsWith("workspace/", StringComparison.Ordinal) &&
                 !eligible.GetValueOrDefault(owner));
             foreach (var group in visible.GroupBy(c => c.Instance))
@@ -174,7 +209,7 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
         { throw SupportCase.Stale(); }
     }
 
-    public async Task<CaseView> Open(Intake input, string? subject, CancellationToken ct, bool productBug = false)
+    public async Task<CaseView> Open(Intake input, string? subject, CancellationToken ct, bool productBug = false, ReportedCopy? copy = null)
     {
         _ = settings.Queue(input.Instance);
         if (input.RequestId == Guid.Empty || input.AccessKey is not { Length: 64 } ||
@@ -197,6 +232,7 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
         ticket.Route((input.Categories ?? []).Prepend(input.Kind), now);
         Record(ticket, input.RequestId, hash, subject, false, "submit", "applicant", input.Details, now);
         db.Cases.Add(ticket);
+        Keep(ticket, input.RequestId, copy);
         Notify(ticket, ticket.Priority);
         await Save(ct);
         await transaction.CommitAsync(ct);
@@ -240,7 +276,7 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
         var hash = Hash(new { id, request, viewer.Subject, viewer.Staff });
         var prior = await Replay(request.RequestId, hash, ct);
         var ticket = await Find(id, viewer, ct);
-        if (prior != null) return View(ticket, viewer);
+        if (prior != null) return await Opened(ticket, viewer, ct);
         var owner = Owner(ticket, viewer);
         var now = Now;
         var linked = ticket.History.Any(e => e.Action == "link-item");
@@ -249,23 +285,23 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
         if (request.Action.StartsWith("check/", StringComparison.Ordinal))
         {
             if (!viewer.Staff || receipts == null || !settings.Queue(ticket.Instance).Specialists.Contains(viewer.Subject) ||
-                !ticket.Allowed(viewer.Subject, true, false, now).Contains(request.Action)) throw Rejection.Unavailable();
+                !ticket.Allowed(viewer.Subject, true, false, now, sole: settings.SoleReviewer).Contains(request.Action)) throw Rejection.Unavailable();
             if (ticket.Revision != request.Revision) throw SupportCase.Stale();
             proof = await receipts.Read(settings.Queue(ticket.Instance), ticket, request.Action[6..], ct);
             ticket.Act(proof.Status == "failed" ? request with { Action = "failed/" + request.Action[6..] } : request,
-                viewer.Subject, true, false, now, false);
+                viewer.Subject, true, false, now, false, settings.SoleReviewer);
         }
         else if (request.Action == "verify-erasure")
         {
             if (!viewer.Staff || !ProcessorReceipts.CanVerifyErasure(ticket, settings.Queue(ticket.Instance)))
                 throw Rejection.Unavailable();
-            ticket.Act(request with { Action = "verify" }, viewer.Subject, true, false, now, false);
+            ticket.Act(request with { Action = "verify" }, viewer.Subject, true, false, now, false, settings.SoleReviewer);
         }
         else if (duty)
         {
             if (!viewer.Staff || !settings.Queue(ticket.Instance).Specialists.Contains(viewer.Subject))
                 throw Rejection.Unavailable();
-            CaseDuties.Apply(ticket, request, viewer.Subject!, now);
+            CaseDuties.Apply(ticket, request, viewer.Subject!, now, settings.SoleReviewer);
         }
         else if (request.Action == "link-item")
         {
@@ -277,7 +313,7 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
         {
             if (request.Action == "restrict" && linked)
                 await CheckItem(ticket, viewer, ticket.ItemKind, ticket.ItemId, false, ct);
-            ticket.Act(request, viewer.Subject, viewer.Staff, Custody(ticket, viewer), now, owner);
+            ticket.Act(request, viewer.Subject, viewer.Staff, Custody(ticket, viewer), now, owner, settings.SoleReviewer);
         }
         var decision = request.Action is "restrict" or "restore" or "uphold" or "overturn" or "lift-restriction";
         if (decision && ticket.ItemId != null)
@@ -297,7 +333,7 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
                 c.Kind == "report" && c.Status != "closed" && !c.Appealed &&
                 !c.History.Any(e => e.Action == "link-item") &&
                 !c.Clocks.Any(k => k.Category.StartsWith("duty-"))).ToListAsync(ct);
-            if (related.Any(sibling => sibling.Applicant == viewer.Subject || sibling.Owner != ticket.Owner))
+            if (related.Any(sibling => !settings.SoleReviewer && sibling.Applicant == viewer.Subject || sibling.Owner != ticket.Owner))
                 throw new Rejection(403, "case-conflict", "An independent reviewer must resolve related reports.");
             foreach (var sibling in related)
             {
@@ -354,7 +390,7 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
         if (request.Action == "escalate" || action.StartsWith("failed/", StringComparison.Ordinal)) Notify(ticket, "urgent");
         await Save(ct);
         await transaction.CommitAsync(ct);
-        return View(ticket, viewer);
+        return await Opened(ticket, viewer, ct);
     }
 
     // The product authenticates the reporter and checks that they can see this version and do not own its workspace.
@@ -367,7 +403,7 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
             input.Category is not ("spam" or "harassment" or "unsafe" or "illegal" or "copyright" or "impersonation" or "malware" or "other"))
             throw Rejection.Invalid();
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        var fingerprint = Hash(new { queue.Id, input });
+        var fingerprint = Hash(new { queue.Id, Input = input with { Copy = null } });
         if (await Replay(input.RequestId, fingerprint, ct) is { } prior) return prior;
         await Lock("reporter/" + input.Reporter, ct);
         await Lock("decisions/" + queue.Id, ct);
@@ -396,6 +432,7 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
                     duplicate.Revision++;
                     duplicate.UrgentReport(now);
                     Record(duplicate, input.RequestId, fingerprint, input.Reporter, false, "urgent-report", "applicant", details, now);
+                    Keep(duplicate, input.RequestId, input.Copy);
                     Notify(duplicate, "urgent");
                 }
                 else
@@ -419,6 +456,7 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
         if (urgent) ticket.UrgentReport(now);
         Record(ticket, input.RequestId, fingerprint, input.Reporter, false, "report", "applicant", details, now);
         db.Cases.Add(ticket);
+        Keep(ticket, input.RequestId, input.Copy);
         if (ticket.Kind == "report" && input.Kind is not ("profile" or "agent") &&
             await same.Where(c => c.Status != "closed" && c.Kind == "report" && !c.Appealed &&
                 c.Applicant != null && c.Applicant != input.Reporter && c.Owner == input.Author)

@@ -128,7 +128,7 @@ test('one console manages two boards, applies a change once and retires a board'
     const machineKey = randomBytes(32).toString('base64');
     const root = await mkdtemp(join(tmpdir(), 'administration-surfaces-'));
     t.after(() => rm(root, { recursive: true, force: true }));
-    const browser = name => new URL('../spa/administrator/dist/' + name + '/browser/', import.meta.url);
+    const browser = name => new URL('../spa/administration/dist/' + name + '/browser/', import.meta.url);
     if (process.env.TEST_STATIC) {
       await symlink(browser('administrator'), join(root, 'wwwroot'));
       await symlink(browser('support'), join(root, 'support'));

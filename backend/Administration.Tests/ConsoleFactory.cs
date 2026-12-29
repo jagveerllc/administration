@@ -48,7 +48,7 @@ public sealed class ConsoleFactory : WebApplicationFactory<Program>
     {
         builder.UseEnvironment("Testing");
         if (Staged != null) builder.UseSetting("ADMINISTRATION_STAGED", Staged);
-        builder.UseSetting("ConnectionStrings:Administration", _postgres ?? "Host=unused;Database=unused");
+        builder.UseSetting("ConnectionStrings:Database", _postgres ?? "Host=unused;Database=unused");
         builder.UseSetting("Administration:SourceUrl", "https://source.example.test/v1");
         builder.UseSetting("Administration:Authority", Issuer);
         if (UseCases)

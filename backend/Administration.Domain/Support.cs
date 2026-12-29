@@ -14,7 +14,7 @@ public sealed record CaseAction(Guid RequestId, int Revision, string Action, str
 }
 public sealed record DutyView(string Duty, DateTime DueAt);
 public sealed record ProductNotice(Guid RequestId, string Reporter, string Category, string? Reason,
-    string Kind, string ItemId, string Version, string Author, bool MembershipChecked, string? Summary);
+    string Kind, string ItemId, string Version, string Author, bool MembershipChecked, string? Summary, ReportedCopy? Copy = null);
 public sealed record MessageView(string Author, string Message, DateTime At)
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
@@ -28,6 +28,8 @@ public sealed record CaseView(Guid Id, string Instance, string Kind, string Refe
 {
     public string[]? VerifiableKinds { get; init; }
     public DutyView[]? Duties { get; init; }
+    // For a reviewer who opens one case: the app sent a copy of what was reported.
+    public bool? HasCopies { get; init; }
 }
 
 public sealed class SupportCase
@@ -102,7 +104,7 @@ public sealed class SupportCase
             !History.Any(e => e.Staff && e.Action == "confirm/" + processor.Split(':')[0] && e.Revision > verification.Revision));
     }
 
-    public string[] Allowed(string? subject, bool staff, bool custody, DateTime now, bool owner = false)
+    public string[] Allowed(string? subject, bool staff, bool custody, DateTime now, bool owner = false, bool sole = false)
     {
         if (RedactedAt != null) return [];
         var actions = new List<string>();
@@ -119,10 +121,10 @@ public sealed class SupportCase
                 actions.Add("appeal");
             return actions.ToArray();
         }
-        if (Applicant == subject || Owner == subject) return [];
+        if (!sole && (Applicant == subject || Owner == subject)) return [];
         // An independent decision ends the appeal. The original reviewer may then resume
         // authorized custody duties without acquiring any power to decide the appeal.
-        var ownAppeal = Appealed && DecidedBy == subject;
+        var ownAppeal = !sole && Appealed && DecidedBy == subject;
         if (custody && (!ownAppeal || Status == "closed")) actions.Add(Held ? "release" : "hold");
         if (ownAppeal) return actions.ToArray();
         actions.Add("note");
@@ -161,10 +163,10 @@ public sealed class SupportCase
         DueAt = DueAt < now ? DueAt : now;
     }
 
-    public void Act(CaseAction request, string? subject, bool staff, bool custody, DateTime now, bool owner)
+    public void Act(CaseAction request, string? subject, bool staff, bool custody, DateTime now, bool owner, bool sole = false)
     {
         if (request.Revision != Revision) throw Stale();
-        if (!Allowed(subject, staff, custody, now, owner).Contains(request.Action))
+        if (!Allowed(subject, staff, custody, now, owner, sole).Contains(request.Action))
             throw new Rejection(403, "case-action-denied", "You cannot take this action on the case.");
         switch (request.Action)
         {
@@ -217,7 +219,7 @@ public sealed class SupportCase
 
     public static Rejection Stale() => new(409, "case-conflict", "Reload this case before acting again.");
 
-    public CaseView View(string? subject, bool staff, bool custody, DateTime now, bool owner = false)
+    public CaseView View(string? subject, bool staff, bool custody, DateTime now, bool owner = false, bool sole = false)
     {
         var visible = History.Where(e => staff || (owner ? e.Audience == "owner" : e.Audience == "applicant"))
             .OrderBy(e => e.Revision).Select(e => new MessageView(
@@ -228,7 +230,7 @@ public sealed class SupportCase
         var revision = original ? History.Where(e => e.Action is "restrict" or "restore")
             .Select(e => e.Revision).DefaultIfEmpty(1).Min() : Revision;
         return new(Id, Instance, Kind, owner ? ItemKind + "/" + ItemId : Reference, original ? "closed" : Status, revision, ReceivedAt, original ? null : staff ? DueAt : Clocks.Where(c => !c.IsDuty() && c.ClosedAt == null).Min(c => (DateTime?)c.DueAt),
-            Allowed(subject, staff, custody, now, owner), visible.ToArray(),
+            Allowed(subject, staff, custody, now, owner, sole), visible.ToArray(),
             Clocks.Where(c => !c.IsDuty() && (!original || c.Category != "appeal")).Select(c => c.Category).Order().ToArray(), staff ? Held : null, staff ? Assignee : null,
             staff ? Contact : null, staff ? Representative : null, staff ? Priority : null, staff ? Appealed && ItemId != null ? "owner" : "applicant" : null);
     }

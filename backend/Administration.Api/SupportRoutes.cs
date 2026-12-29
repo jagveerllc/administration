@@ -22,7 +22,7 @@ internal static class SupportRoutes
                 Instances = settings.Queues.Select(q => new InstanceSummary(q.Id, q.Name))
             });
             api.MapPost("/cases", (HttpContext http, Intake input, CaseDesk desk, CancellationToken ct) =>
-                desk.Open(input, Applicant(http, settings).Subject, ct));
+                desk.Open(input, Applicant(http, settings).Subject, ct)).RequireRateLimiting("open");
             api.MapGet("/cases", (HttpContext http, string? cursor, CaseDesk desk, CancellationToken ct) =>
                 desk.List(Applicant(http, settings), null, null, cursor, ct));
             api.MapGet("/cases/{id:guid}", (Guid id, HttpContext http, CaseDesk desk, CancellationToken ct) =>
@@ -36,6 +36,8 @@ internal static class SupportRoutes
             CaseDesk desk, CancellationToken ct) => desk.List(Staff(principal), instance, status, cursor, ct));
         deskApi.MapGet("/{id:guid}", (Guid id, ClaimsPrincipal principal, CaseDesk desk, CancellationToken ct) =>
             desk.Read(id, Staff(principal), ct));
+        deskApi.MapGet("/{id:guid}/copies", (Guid id, ClaimsPrincipal principal, CaseDesk desk, CancellationToken ct) =>
+            desk.Copies(id, Staff(principal), ct));
         deskApi.MapPost("/{id:guid}/actions", (Guid id, CaseAction input, ClaimsPrincipal principal,
             CaseDesk desk, TimeProvider clock, CancellationToken ct) =>
         {
@@ -63,17 +65,21 @@ internal static class SupportRoutes
         });
 
         var services = host.MapGroup("/internal/support/v1/{instance}").ExcludeFromDescription();
-        services.MapPost("/bugs", async (string instance, HttpContext http, BugRequest input, CaseDesk desk, CancellationToken ct) =>
+        services.MapPost("/bugs", async (string instance, HttpContext http, CaseDesk desk, CancellationToken ct) =>
         {
             Service(http, instance, settings);
+            var input = await Body<BugRequest>(http, ct);
             if (!Protocol.Text(input.Reporter, 255) || !Protocol.Text(input.Version, 120)) throw Rejection.Invalid();
             var request = new Intake(instance, "bug", input.Version, input.Text, null, false, input.RequestId,
                 Convert.ToHexStringLower(SHA256.HashData(input.RequestId.ToByteArray())));
-            var ticket = await desk.Open(request, input.Reporter, ct, productBug: true);
+            var ticket = await desk.Open(request, input.Reporter, ct, productBug: true, input.Copy);
             return new { ticket.Id };
-        });
-        services.MapPost("/reports", async (string instance, HttpContext http, ProductNotice input, CaseDesk desk, CancellationToken ct) =>
-            new { Id = await desk.Report(Service(http, instance, settings), input, ct) });
+        }).WithMetadata(new RequestSizeLimitAttribute(ReportedCopy.RequestBytes));
+        services.MapPost("/reports", async (string instance, HttpContext http, CaseDesk desk, CancellationToken ct) =>
+        {
+            var queue = Service(http, instance, settings);
+            return new { Id = await desk.Report(queue, await Body<ProductNotice>(http, ct), ct) };
+        }).WithMetadata(new RequestSizeLimitAttribute(ReportedCopy.RequestBytes));
         services.MapGet("/decisions", async (string instance, HttpContext http, Guid? epoch, long after,
             OperationsDb db, CancellationToken ct) =>
         {
@@ -107,8 +113,16 @@ internal static class SupportRoutes
         });
     }
 
-    private sealed record BugRequest(Guid RequestId, string Reporter, string Text, string Version);
+    private sealed record BugRequest(Guid RequestId, string Reporter, string Text, string Version, ReportedCopy? Copy = null);
     private sealed record Acknowledgement(Guid Epoch, long Position);
+
+    // Read after the key is checked: with a copy of what was reported these are the largest bodies.
+    private static async Task<T> Body<T>(HttpContext http, CancellationToken ct)
+    {
+        if (!http.Request.HasJsonContentType()) throw Rejection.Invalid();
+        try { return await http.Request.ReadFromJsonAsync<T>(ct) ?? throw Rejection.Invalid(); }
+        catch (System.Text.Json.JsonException) { throw Rejection.Invalid(); }
+    }
 
     private static async Task<DecisionHead> Head(OperationsDb db, string instance, CancellationToken ct)
     {

@@ -10,7 +10,13 @@ public sealed class Registration
     public string RequiredAcr { get; init; } = "2";
     public string SourceUrl { get; init; } = "";
     public string? SupportUrl { get; init; }
+    // For services in one cluster, whose network policy admits only each other. Never for a browser's or the issuer's address.
+    public bool AllowPrivateHttp { get; init; }
     public Provider[] Providers { get; init; } = [];
+
+    // A service that this one calls: its origin alone, over HTTPS unless the installation allows its own network.
+    public bool Private(string? origin) => Uri.TryCreate(origin, UriKind.Absolute, out var uri) && uri.UserInfo.Length == 0 &&
+        (uri.Scheme == "https" || AllowPrivateHttp && uri.Scheme == "http") && origin == uri.GetLeftPart(UriPartial.Authority);
 
     public void Validate(bool development)
     {
@@ -34,7 +40,7 @@ public sealed class Registration
         foreach (var p in Providers)
         {
             Check(Protocol.Id(p.Id) && ids.Add(p.Id) && Protocol.Text(p.Name, 100), "provider Id / Name");
-            Check(Trusted(p.Origin, true) && origins.Add(p.Origin), $"{p.Id} Origin");
+            Check((Trusted(p.Origin, true) || Private(p.Origin)) && origins.Add(p.Origin), $"{p.Id} Origin");
             var key = new byte[64];
             Check(Convert.TryFromBase64String(p.SigningKey, key, out var length) && length >= 32 &&
                 keys.Add(Convert.ToBase64String(key, 0, length)), $"{p.Id} SigningKey (unique, 32 to 64 bytes in Base64)");

@@ -12,6 +12,10 @@ public sealed class SupportSettings
     public OwnershipOptions? Ownership { get; init; }
     public string? DispatchUrl { get; init; }
     public string? DispatchKey { get; init; }
+    // Name the recipient of each response, for a receiver that knows people by their subject, such as Accounts.
+    public bool DispatchRecipients { get; init; }
+    // An installation with one reviewer has nobody else to decide an appeal, or about that person's own content.
+    public bool SoleReviewer { get; init; }
     public int? RetentionDays { get; init; }
     public string? MemberClientId { get; init; }
     public string MemberAudience { get; init; } = "support-api";
@@ -41,25 +45,23 @@ public sealed class SupportSettings
                 keys.Add(Convert.ToHexString(bytes[..length]));
         }
         Require(RetentionDays is null or >= 90 and <= 3650);
-        Require(!Public || DispatchUrl == null && DispatchKey == null && RetentionDays == null);
+        Require(!Public || DispatchUrl == null && DispatchKey == null && RetentionDays == null && !SoleReviewer);
+        Require(!DispatchRecipients || DispatchUrl != null);
+        Require(!SoleReviewer || Queues.SelectMany(q => q.Reviewers).Distinct().Count() == 1);
         if (Review is { } reviewer)
         {
-            Require(!Public && Protocol.Id(reviewer.InstanceId) &&
-                Uri.TryCreate(reviewer.Origin, UriKind.Absolute, out var origin) && origin.Scheme == "https" &&
-                origin.UserInfo.Length == 0 && reviewer.Origin == origin.GetLeftPart(UriPartial.Authority) &&
+            Require(!Public && Protocol.Id(reviewer.InstanceId) && registration.Private(reviewer.Origin) &&
                 RegisterHeaderKey(reviewer.ReviewerKey));
         }
         if (Ownership is { } owner)
         {
-            Require(Public && MemberClientId != null && Protocol.Id(owner.InstanceId) &&
-                Uri.TryCreate(owner.Origin, UriKind.Absolute, out var origin) && origin.Scheme == "https" &&
-                origin.UserInfo.Length == 0 && owner.Origin == origin.GetLeftPart(UriPartial.Authority) &&
+            Require(Public && MemberClientId != null && Protocol.Id(owner.InstanceId) && registration.Private(owner.Origin) &&
                 RegisterHeaderKey(owner.OwnerKey));
         }
         // Retention waits for successful delivery of every pending notice.
         if (RetentionDays != null || DispatchUrl != null || DispatchKey != null)
         {
-            Require(Uri.TryCreate(DispatchUrl, UriKind.Absolute, out var uri) && uri.Scheme == "https" &&
+            Require(Uri.TryCreate(DispatchUrl, UriKind.Absolute, out var uri) && registration.Private(uri.GetLeftPart(UriPartial.Authority)) &&
                 uri.UserInfo.Length == 0 && uri.Query.Length == 0 && uri.Fragment.Length == 0 &&
                 RegisterHeaderKey(DispatchKey));
         }
@@ -79,15 +81,10 @@ public sealed class SupportSettings
                 Require(!Public && q.Specialists.Length > 0 && RegisterHeaderKey(endpoint.Key) &&
                     (endpoint.Processor == "account-deletion" ? !q.Processors.Contains(endpoint.Processor) &&
                         Review?.InstanceId == q.Id && Review.Origin == endpoint.Origin :
-                        q.Processors.Contains(endpoint.Processor)) &&
-                    Uri.TryCreate(endpoint.Origin, UriKind.Absolute, out var target) && target.UserInfo.Length == 0 &&
-                    target.Scheme == "https" && target.GetLeftPart(UriPartial.Authority) == endpoint.Origin);
+                        q.Processors.Contains(endpoint.Processor)) && registration.Private(endpoint.Origin));
             if (q.ItemOrigin != null)
                 Require(!Public && q.ServiceKey != null && q.ItemKinds.Length > 0 &&
-                    q.ItemKinds.All(k => k is not ("profile" or "agent")) &&
-                    Uri.TryCreate(q.ItemOrigin, UriKind.Absolute, out var endpoint) &&
-                    endpoint.Scheme == "https" && endpoint.UserInfo.Length == 0 &&
-                    endpoint.GetLeftPart(UriPartial.Authority) == q.ItemOrigin);
+                    q.ItemKinds.All(k => k is not ("profile" or "agent")) && registration.Private(q.ItemOrigin));
             if (q.ServiceKey != null)
             {
                 Require(RegisterHeaderKey(q.ServiceKey) && q.ItemKinds.All(Protocol.Id));
