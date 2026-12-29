@@ -4,11 +4,18 @@ using Administration.Domain;
 using Administration.Infrastructure;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Administration.Tests;
 
 public sealed class CaseMaintenanceTests
 {
+    private sealed class Clock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
     private sealed class TestDb(SqliteConnection connection) : IDbContextFactory<OperationsDb>
     {
         public OperationsDb CreateDbContext() =>
@@ -20,12 +27,14 @@ public sealed class CaseMaintenanceTests
         public HttpClient CreateClient(string name) => new(this, false);
         public bool Available { get; set; }
         public List<string> Requests { get; } = [];
+        public Func<string, Task>? DuringSend { get; set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             Assert.Equal("https://relay.example.org/dispatch", request.RequestUri?.AbsoluteUri);
             Assert.DoesNotContain("confidential", await request.Content!.ReadAsStringAsync(ct));
             Requests.Add(Assert.Single(request.Headers.GetValues("Idempotency-Key")));
+            if (DuringSend != null) await DuringSend(Requests[^1]);
             return new(Available ? HttpStatusCode.NoContent : HttpStatusCode.ServiceUnavailable);
         }
     }
@@ -44,7 +53,8 @@ public sealed class CaseMaintenanceTests
         db.Cases.Add(ticket);
         await db.SaveChangesAsync();
         using var sink = new Sink();
-        var service = new CaseMaintenance(factory, TimeProvider.System,
+        var clock = new Clock();
+        var service = new CaseMaintenance(factory, clock,
             new() { Queues = [new() { Id = "north" }], DispatchUrl = "https://relay.example.org/dispatch", DispatchKey = "for-tests" }, sink);
         await service.Process(default);
         db.ChangeTracker.Clear();
@@ -53,10 +63,64 @@ public sealed class CaseMaintenanceTests
         Assert.Equal("escalated", (await db.Cases.SingleAsync()).Status);
         sink.Available = true;
         await service.Process(default);
+        Assert.Equal(2, sink.Requests.Count);
+        clock.Now = clock.Now.AddSeconds(30);
+        await service.Process(default);
         await service.Process(default);
         Assert.Equal(4, sink.Requests.Count);
         Assert.Equal(2, sink.Requests.Distinct().Count());
         Assert.Equal(2, await db.Notices.CountAsync(n => n.DeliveredAt != null));
+    }
+
+    [Fact]
+    public async Task Concurrent_workers_skip_claims_and_recover_after_timeouts_without_blocking_new_alerts()
+    {
+        var queue = "relay-" + Guid.NewGuid().ToString("N");
+        await using var app = new ConsoleFactory();
+        using var host = app.Connect();
+        await using var db = app.Database();
+        var factory = app.Services.GetRequiredService<IDbContextFactory<OperationsDb>>();
+        var clock = new Clock();
+        using var sink = new Sink { Available = true };
+        var worker = new CaseMaintenance(factory, clock, new()
+        {
+            Queues = [new() { Id = queue }], DispatchUrl = "https://relay.example.org/dispatch", DispatchKey = "for-tests"
+        }, sink);
+        WorkNotice Notice(string topic, int age) => new()
+        {
+            Instance = queue, CaseId = Guid.NewGuid(), Revision = 1,
+            Topic = topic, CreatedAt = clock.Now.UtcDateTime.AddSeconds(-age)
+        };
+        var slow = Notice("urgent", 4);
+        var broken = Notice("ordinary", 3);
+        var waiting = Notice("deputy", 2);
+        db.Notices.AddRange(slow, broken, waiting);
+        await db.SaveChangesAsync();
+        sink.DuringSend = async id =>
+        {
+            if (id == slow.Id.ToString())
+            {
+                // Another replica reads the same queue while our first request is still in flight.
+                await worker.Process(default);
+                throw new TaskCanceledException();
+            }
+            if (id == broken.Id.ToString()) throw new HttpRequestException();
+        };
+        await worker.Process(default);
+        Assert.Equal(3, sink.Requests.Count);
+        Assert.Equal(3, sink.Requests.Distinct().Count());
+        Assert.True(await db.Notices.AnyAsync(n => n.Id == waiting.Id && n.DeliveredAt != null));
+        Assert.Equal(2, await db.Notices.CountAsync(n => n.Instance == queue && n.DeliveredAt == null));
+
+        clock.Now = clock.Now.AddSeconds(30);
+        var urgent = Notice("overdue-threat", 0);
+        db.Notices.Add(urgent);
+        await db.SaveChangesAsync();
+        sink.DuringSend = null;
+        await worker.Process(default);
+        Assert.Equal(urgent.Id.ToString(), sink.Requests[3]);
+        Assert.Equal(6, sink.Requests.Count);
+        Assert.Equal(4, await db.Notices.CountAsync(n => n.Instance == queue && n.DeliveredAt != null));
     }
 
     [Fact]

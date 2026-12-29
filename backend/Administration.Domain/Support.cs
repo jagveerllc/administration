@@ -216,6 +216,7 @@ public sealed class WorkNotice
     public required string Instance { get; init; }
     public required string Topic { get; init; }
     public required DateTime CreatedAt { get; init; }
+    public DateTime? LastAttemptAt { get; set; }
     public DateTime? DeliveredAt { get; set; }
 }
 

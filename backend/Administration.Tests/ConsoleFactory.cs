@@ -19,6 +19,9 @@ namespace Administration.Tests;
 
 public sealed class ConsoleFactory : WebApplicationFactory<Program>
 {
+    // Parallel fixtures share one disposable server database. Match the deployment's
+    // single migrator while preserving concurrent API requests and worker tests.
+    private static readonly Lock MigrationLock = new();
     public const string Issuer = "https://identity.example.test/realms/bulletin";
     private readonly RSA _rsa = RSA.Create(2048);
     private readonly SqliteConnection _connection = new("Data Source=:memory:");
@@ -120,7 +123,7 @@ public sealed class ConsoleFactory : WebApplicationFactory<Program>
         using (var db = Database())
         {
             if (_postgres == null) db.Database.EnsureCreated();
-            else db.Database.Migrate();
+            else lock (MigrationLock) db.Database.Migrate();
         }
         if (subject == null) return client;
         var now = DateTimeOffset.UtcNow;

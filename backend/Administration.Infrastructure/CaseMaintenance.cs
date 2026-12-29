@@ -18,6 +18,20 @@ public sealed class CaseMaintenance(IDbContextFactory<OperationsDb> factory, Tim
     public async Task Process(CancellationToken ct)
     {
         var queues = settings.Queues.Select(q => q.Id).ToArray();
+        try
+        {
+            await Maintain(queues, ct);
+        }
+        finally
+        {
+            // A racing case edit can roll back maintenance. Existing alerts have their own commit.
+            if (settings.DispatchUrl != null && !ct.IsCancellationRequested)
+                await Dispatch(queues, ct);
+        }
+    }
+
+    private async Task Maintain(string[] queues, CancellationToken ct)
+    {
         var now = clock.GetUtcNow().UtcDateTime;
         await using var db = await factory.CreateDbContextAsync(ct);
         // Clock and outbox share a commit. A message or reassignment never postpones a deadline.
@@ -71,14 +85,37 @@ public sealed class CaseMaintenance(IDbContextFactory<OperationsDb> factory, Tim
             }
         }
         await db.SaveChangesAsync(ct);
-        if (settings.DispatchUrl == null) return;
+    }
+
+    private async Task Dispatch(string[] queues, CancellationToken ct)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
         using var client = clients.CreateClient("support-dispatch");
-        var pending = await db.Notices.Where(n => queues.Contains(n.Instance) && n.DeliveredAt == null)
-            .OrderByDescending(n => n.Topic == "deputy")
-            .ThenByDescending(n => n.Topic == "urgent" || n.Topic.StartsWith("overdue-"))
-            .ThenBy(n => n.CreatedAt).Take(100).ToArrayAsync(ct);
-        foreach (var notice in pending)
+        // The client times out after five seconds. A short lease outlasts that attempt even with
+        // two workers. A crashed worker releases its notices before the next normal tick.
+        var eligible = clock.GetUtcNow().UtcDateTime.AddSeconds(-15);
+        var pending = db.Notices.AsNoTracking().Where(n => queues.Contains(n.Instance) &&
+            n.DeliveredAt == null && (n.LastAttemptAt == null || n.LastAttemptAt <= eligible));
+        var fresh = await pending.Where(n => n.LastAttemptAt == null &&
+                (n.Topic == "deputy" || n.Topic == "urgent" || n.Topic.StartsWith("overdue-")))
+            .OrderBy(n => n.CreatedAt).ThenBy(n => n.Id).Take(100).ToArrayAsync(ct);
+        var backlog = await pending.Where(n => n.LastAttemptAt != null ||
+                (n.Topic != "deputy" && n.Topic != "urgent" && !n.Topic.StartsWith("overdue-")))
+            .OrderBy(n => n.LastAttemptAt ?? n.CreatedAt).ThenBy(n => n.Id).Take(100).ToArrayAsync(ct);
+
+        // Reserve capacity for new emergencies and older notices. Failed messages return to the
+        // back of the rotation. Slow responses must not consume the entire 30-second clock cycle.
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(TimeSpan.FromSeconds(12));
+        foreach (var notice in Alternate(fresh, backlog).Take(100))
         {
+            ct.ThrowIfCancellationRequested();
+            if (budget.IsCancellationRequested) break;
+            var attempted = clock.GetUtcNow().UtcDateTime;
+            var row = db.Notices.Where(n => n.Id == notice.Id && n.DeliveredAt == null);
+            var claimed = await row.Where(n => n.LastAttemptAt == notice.LastAttemptAt)
+                .ExecuteUpdateAsync(update => update.SetProperty(n => n.LastAttemptAt, attempted), ct);
+            if (claimed == 0) continue;
             // The receiver must deduplicate the durable notice ID. Never send addresses, reasons, URLs or message bodies.
             using var request = new HttpRequestMessage(HttpMethod.Post, settings.DispatchUrl);
             request.Headers.Add("X-Dispatch-Key", settings.DispatchKey);
@@ -89,13 +126,22 @@ public sealed class CaseMaintenance(IDbContextFactory<OperationsDb> factory, Tim
             });
             try
             {
-                using var response = await client.SendAsync(request, ct);
+                using var response = await client.SendAsync(request, budget.Token);
                 if (!response.IsSuccessStatusCode) continue;
-                notice.DeliveredAt = clock.GetUtcNow().UtcDateTime;
-                await db.SaveChangesAsync(ct);
+                var delivered = clock.GetUtcNow().UtcDateTime;
+                await row.ExecuteUpdateAsync(update => update.SetProperty(n => n.DeliveredAt, delivered), ct);
             }
-            catch (HttpRequestException) { break; }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { break; }
+            catch (HttpRequestException) { continue; }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { continue; }
+        }
+    }
+
+    private static IEnumerable<WorkNotice> Alternate(WorkNotice[] fresh, WorkNotice[] backlog)
+    {
+        for (var i = 0; i < Math.Max(fresh.Length, backlog.Length); i++)
+        {
+            if (i < fresh.Length) yield return fresh[i];
+            if (i < backlog.Length) yield return backlog[i];
         }
     }
 }

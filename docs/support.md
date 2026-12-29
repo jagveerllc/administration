@@ -101,7 +101,15 @@ and deputy escalation. This receipt alone cannot prove a person saw a page or a 
 notice. Without a relay, notices remain pending. Custodians check `GET /api/cases/health` for
 pending counts, overdue work and per-instance propagation. Test an offline relay and repeated delivery.
 
-Content redaction is off by default. If approved, `Support.RetentionDays` accepts 90–3650 days after
+Provide all Base64 keys on one line without whitespace. The worker alternates new urgent,
+overdue and deputy alerts with queued notices and retries. It claims each notice for 15 seconds
+before sending. A failed request goes to the back of the retry queue. A dispatch pass attempts
+at most 100 notices and allows 12 seconds for network calls so a slow relay cannot monopolize the
+worker. A crash or a late acknowledgment can still cause duplicate delivery. Always deduplicate
+by notice ID and monitor the oldest pending notice even during an apparently successful recovery.
+
+Content redaction is off by default and requires a configured relay to settle outstanding notices.
+If approved, `Support.RetentionDays` accepts 90–3650 days after
 closure. Held cases and undelivered notices prevent redaction. The worker clears applicant, owner,
 contact, guest access, references and message text. It retains decision identifiers, fingerprints,
 timestamps and staff accountability. Inventory exports, backups, relay copies and legal holds separately.
