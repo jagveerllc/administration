@@ -43,6 +43,9 @@ SELECT current_setting('server_version_num')::integer/10000=17 AND
     SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
     WHERE n.nspname='public' AND c.relkind IN ('r','v','m','f','p','S') AND
       (c.relkind<>'r' OR c.relpersistence<>'p' OR c.relrowsecurity OR c.relhassubclass
+       OR EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conrelid=c.oid AND NOT k.convalidated)
+       OR EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid=c.oid AND (NOT i.indisvalid OR NOT i.indisready))
+       OR EXISTS (SELECT 1 FROM pg_rewrite r WHERE r.ev_class=c.oid)
        OR EXISTS (SELECT 1 FROM pg_trigger t WHERE t.tgrelid=c.oid AND
                  (NOT t.tgisinternal OR t.tgenabled<>'O'))));
 ${tables.map(summarize).join('\n')}

@@ -92,6 +92,9 @@ test('dump, restore and reconcile the full operations store with outstanding wor
     ['UPDATE "Heads" SET "Acknowledged"=1', 'UPDATE "Heads" SET "Acknowledged"=0'],
     ['UPDATE "Notices" SET "DeliveredAt"=now()', 'UPDATE "Notices" SET "DeliveredAt"=NULL'],
     ['UPDATE "Cases" SET "Held"=false', 'UPDATE "Cases" SET "Held"=true'],
+    ['ALTER TABLE "Cases" ADD CONSTRAINT positive_revision CHECK ("Revision">0) NOT VALID',
+      'ALTER TABLE "Cases" DROP CONSTRAINT positive_revision'],
+    ['CREATE RULE ignored AS ON DELETE TO "Reads" DO INSTEAD NOTHING', 'DROP RULE ignored ON "Reads"'],
     ['ALTER TABLE "Commands" ENABLE ROW LEVEL SECURITY', 'ALTER TABLE "Commands" DISABLE ROW LEVEL SECURITY']
   ]) {
     sql(restore, change)

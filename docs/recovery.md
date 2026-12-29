@@ -20,7 +20,7 @@ correct, that a backup is current, or that another system is at the same checkpo
 3. Use a trusted host, Node 22 or later, PostgreSQL 17 client and a private libpq service file
    with a read-only role, TLS certificate verification and a protected password source. Do not put
    a connection string in the command, evidence or CI logs. Select a dedicated UTF-8 PostgreSQL
-   17 database. The role needs SELECT on all ten public tables. Reserve time and temp space
+   17 database. The role needs CONNECT, USAGE on schema public, and SELECT on all ten tables. Reserve time and temp space
    for a full scan and sort of each. Allow five minutes per statement and ten minutes overall.
 4. While the freeze remains in force, capture the reference, take an encrypted managed backup
    or protected logical dump, then verify the still-frozen source against the reference.
