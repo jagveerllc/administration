@@ -1,0 +1,15 @@
+{
+  "Administration": {
+    "Authority": "https://identity.example.org/realms/installation",
+    "SourceUrl": "https://source.example.org/administration/deployed-revision",
+    "Providers": []
+  },
+  "Support": {
+    "Enabled": true,
+    "Public": true,
+    "FallbackEmail": "help@example.org",
+    "Queues": [
+      { "Id": "north", "Name": "North bulletin board" }
+    ]
+  }
+}

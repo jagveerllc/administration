@@ -94,3 +94,8 @@ to the private proxy and probes. Check the migration job before rolling back app
   Never reuse an instance ID for another service. Removing a registration leaves its audit history intact.
 - Verify a read-only account, a denied account and a permitted change on a test instance before enabling
   staff access. The [security policy](../SECURITY.md) describes remaining deployment responsibilities.
+
+## Separate Support site
+
+See [Support deployment and verification](support.md) for the opt-in second service, required
+queue permissions, public fallback, service keys, current owner checks and delivery monitoring.

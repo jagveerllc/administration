@@ -1,0 +1,107 @@
+# Support deployment and verification
+
+Run two separate processes from one image. Only the Support process may have a public origin.
+The operator process alone has provider keys and case review permissions. Use a dedicated database
+per installation. Both processes use its case tables. Back up that database and test restores before
+accepting submissions. The example Compose database user is for local trials. In production use
+separate restricted logins, an independent migration role and protected connections.
+
+## Private configuration
+
+Apply the migrations from [self-hosting](self-hosting.md) before either process starts. Add this
+top-level section alongside `Administration` in the private registration. Use actual issuer subjects.
+
+```json
+{
+  "Support": {
+    "Enabled": true,
+    "Public": false,
+    "FallbackEmail": "help@example.org",
+    "Queues": [{
+      "Id": "north",
+      "Name": "North bulletin board",
+      "Reviewers": ["reviewer-a", "reviewer-b"],
+      "Specialists": ["reviewer-a", "reviewer-b"],
+      "Custodians": ["reviewer-a"]
+    }]
+  }
+}
+```
+
+Reviewers see ordinary cases. Specialists can also see privacy, safety and legal cases. Custodians
+may hold or release records and check queue health. Both lists must be subsets of reviewers.
+A reviewer cannot act on a personal case or decide the appeal of their own decision. Provide two
+independent eligible reviewers and an escalation contact. Require recent MFA for actions. For Team content, set private
+`Support.Review` with the Accounts HTTPS `Origin`, `InstanceId` and a separate Base64 `ReviewerKey`
+matching `ProfileSupport:ReviewerKey`. Missing configuration, an unavailable membership service
+or current membership withholds Team cases from that reviewer. Check other conflicts manually.
+
+## Public configuration
+
+Copy [the public example](../examples/support.json) to `secrets/support.json`. Match the private
+queue IDs, names, issuer and source URL. Use an actively monitored mailbox. Leave out providers,
+reviewer lists, dispatch settings, retention and item keys. For optional member history, configure
+the [dedicated client](../identity/README.md#optional-support-sign-in). For Team appeals add
+`Support.Ownership` with an HTTPS `Origin` for Accounts, `InstanceId` and a unique Base64
+`OwnerKey` matching Accounts `ProfileSupport:OwnerKey`. The only query is a current subject and
+workspace ownership check. Support verifies it on every individual Team case read or action.
+Team cases require a known case ID. Personal history cannot list all Team cases.
+
+```sh
+docker compose --profile support up -d --build
+curl -f http://127.0.0.1:5291/health/ready
+curl -f http://127.0.0.1:5291/api/support/config
+```
+
+The private console stays on loopback port 5290. For Helm, set `supportSecret` to a different
+pre-existing Secret with key `registration.json`, including its own database connection. Only route
+the public hostname to the release's `-support` service, port 8080. At the edge permit the site assets,
+root and `/api/support/` only. Set request limits at the edge per client and protect fallback access
+during floods. Test with scripts off and with the identity service unavailable. Avoid caching and
+logging URLs, case IDs, bodies, bearer tokens, receipt keys or cookies. Keep analytics off Support.
+
+Guests keep the case ID and a random recovery key. Losing it prevents guest access. The database
+stores a digest. Members use their own sign-in. Replies are visible only to the intended party.
+Ask for a short description and a reference. Never solicit sensitive files, credentials, illegal
+material or intimate media. There is no evidence upload, isolated review environment or automatic
+legal filing. Use a separately controlled preservation and specialist response procedure.
+
+## Connect a product
+
+On a private queue, set `ServiceKey` to a unique 32–64 byte Base64-encoded random secret and
+`ItemKinds` to exactly the types the adapter enforces. Use the same identifier as the app instance.
+Each brand, installation and credential purpose requires a separate key. Never reuse a provider
+signing key. Connect the matching runtime only after validating historical restrictions and rollback.
+Block public and browser access to `/internal/support/v1/`. Service requests send `X-Instance-Key`.
+Bugs use the same private route with a description, subject, version and request ID. A queue can
+take bugs alone with an empty item list. No product submits decisions on public routes.
+
+The client polls `decisions` in order, commits visibility and position, then calls `acknowledge`.
+Track both positions per instance. Stop rollout if a page is missing, an epoch changes or enforcement
+cannot be proven on every serving path. Freeze writes, reconcile effective restrictions and restore
+the matching database before resuming. Never clear a cursor on a serving deployment to skip a gap.
+Temporary item hides after three distinct ordinary reports require human review. Profiles and agents
+are exempt. Independent legal restrictions survive another case's successful appeal.
+
+## Response and retention
+
+The private worker checks clocks every 30 seconds. Version 1 internal triage targets are 15 minutes
+for threats and child safety, an hour for intimate imagery, 24 hours for privacy or copyright and
+48 hours for ordinary requests. Multiple categories keep separate clocks. These targets do not
+determine legal deadlines. Assign an on-call specialist, calculate applicable deadlines separately,
+preserve evidence lawfully and document all required escalation and notice decisions. Verify identity
+and authority outside the case before recording verification. The 30-day appeal window uses UTC.
+
+Configure private `Support.DispatchUrl` as a fixed HTTPS relay endpoint and `Support.DispatchKey`
+as another Base64 secret. The POST sends a durable notice ID, case ID, instance, revision, topic and
+creation time. The relay must verify `X-Dispatch-Key`, deduplicate `Idempotency-Key` and return a 2xx
+only after durable acceptance. It must page staff for urgent and overdue topics and track acknowledgments
+and deputy escalation. This receipt alone cannot prove a person saw a page or a customer received
+notice. Without a relay, notices remain pending. Custodians check `GET /api/cases/health` for
+pending counts, overdue work and per-instance propagation. Test an offline relay and repeated delivery.
+
+Content redaction is off by default. If approved, `Support.RetentionDays` accepts 90–3650 days after
+closure. Held cases and undelivered notices prevent redaction. The worker clears applicant, owner,
+contact, guest access, references and message text. It retains decision identifiers, fingerprints,
+timestamps and staff accountability. Inventory exports, backups, relay copies and legal holds separately.
+Rehearse deletion and hold restoration before enabling any retention policy.

@@ -3,7 +3,7 @@
 import json
 import unittest
 
-from render import render
+from render import render, support_client
 
 
 ORIGIN = "https://console.example.org"
@@ -11,6 +11,18 @@ FLOW = "bb75e207-5279-492d-a31a-a5f903e58474"
 
 
 class ClientImport(unittest.TestCase):
+    def test_support_cannot_be_used_as_operator_client(self):
+        client = support_client("https://help.example.org")
+        self.assertEqual(client["clientId"], "support")
+        self.assertFalse(client["enabled"])
+        self.assertEqual(client["redirectUris"], ["https://help.example.org/"])
+        self.assertEqual(client["attributes"]["pkce.code.challenge.method"], "S256")
+        self.assertNotIn("administrator", json.dumps(client))
+        self.assertNotIn("administration-api", json.dumps(client))
+        self.assertEqual(client["protocolMappers"][0]["config"]["included.custom.audience"], "support-api")
+        with self.assertRaises(ValueError):
+            support_client("https://help.example.org/*")
+
     def test_operator_client_is_disabled_and_code_only(self):
         client = render(ORIGIN, FLOW)
         self.assertEqual(client["clientId"], "administrator")

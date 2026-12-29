@@ -91,3 +91,5 @@ temp/
 *.tmp
 *.temp
 *.bak
+
+__pycache__/

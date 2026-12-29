@@ -4,11 +4,12 @@ Administration is a private operator console for self-hosted installations. One 
 several services, including two installations of the same product. Each service describes the
 resources it exposes, checks its own access rules and executes changes against its own database.
 
-This is the first development release. It supports discovery, searching and paging through records,
-reviewing a change, recording a reason, submitting an action and retrying an uncertain result.
-The first product integration lets an operator feature or withdraw eligible titles. Public reports,
-appeals, pricing changes and other operator tools remain outside this release.
+This development release includes the private console and an optional public Support site.
+Operators can review a change, complete a provider form, record a reason and retry an uncertain result.
+Support handles guest receipts, member history, private replies, case review and appeals. Each deployment
+chooses which queues and services to connect. Existing services continue to work before cutover.
 
+- [Configure Support, urgent notices, case access and decisions](docs/support.md)
 - [Run the console with Compose or Helm](docs/self-hosting.md)
 - [Configure Keycloak and verify operator MFA](identity/README.md)
 - [Implement a private provider](docs/providers.md)

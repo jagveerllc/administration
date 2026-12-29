@@ -70,3 +70,16 @@ factors even after an existing realm login. Canceling OTP must leave the console
 An unassigned user must receive no instance data. With a test write grant, confirm that a
 change after 15 minutes requires a new interactive sign-in and a new review. A refresh
 must preserve the original authentication time. Disable the client if any check fails.
+
+## Optional Support sign-in
+
+Use the same subject identifiers as Accounts, with a separate public origin and client.
+
+```sh
+python3 identity/render.py --support --origin https://help.example.org > support-client.json
+```
+
+Review this disabled client in the realm. Verify exact redirect and logout URLs, code flow with S256,
+the `support-api` access token audience and absence of administrator scopes. Enable the client after
+review and set `Support:MemberClientId` to `support` on the public deployment. Test a real sign-in,
+sign-out and rejection of Support tokens at the operator API. Guest access works without this client.
