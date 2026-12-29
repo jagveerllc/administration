@@ -87,7 +87,7 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
         if (viewer.Subject == null) throw Rejection.Unavailable();
         return active.Where(c => c.Applicant == viewer.Subject ||
             (c.Owner == viewer.Subject && !c.Owner.StartsWith("workspace/") ||
-                verifiedTeams.Contains(c.Owner!)) && (c.Restriction == true || c.Appealed || c.History.Any(e => e.Action == "lift-restriction")));
+                verifiedTeams.Contains(c.Owner!)) && (c.Restriction == true || c.Appealed || c.History.Any(e => e.Audience == "owner")));
     }
 
     private async Task<SupportCase> Find(Guid id, Viewer v, CancellationToken ct)
@@ -97,7 +97,7 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
         {
             var queues = settings.Queues.Select(q => q.Id).Concat(settings.HistoryOnly).ToArray();
             var team = await db.Cases.Where(c => c.Id == id && queues.Contains(c.Instance) &&
-                c.RedactedAt == null && (c.Restriction == true || c.Appealed || c.History.Any(e => e.Action == "lift-restriction")) &&
+                c.RedactedAt == null && (c.Restriction == true || c.Appealed || c.History.Any(e => e.Audience == "owner")) &&
                 c.Owner != null && c.Owner.StartsWith("workspace/")).Select(c => c.Owner).SingleOrDefaultAsync(ct);
             if (team != null && await ownership.Owns(v.Subject, team["workspace/".Length..], ct))
                 ticket = await Scoped(v, true, [team]).SingleOrDefaultAsync(c => c.Id == id, ct);
@@ -177,6 +177,15 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
         Staff = staff, Action = action, Audience = audience, Message = message, At = now
     });
 
+    // For whoever published the item, in the desk's own words: a reviewer's reason for a restoration is for the person who reported it.
+    private void TellOwner(SupportCase c, string action, string message, DateTime now)
+    {
+        // A notice names its entry by the revision, so each has its own.
+        c.Revision++;
+        Record(c, Guid.NewGuid(), Hash(new { c.Id, action, c.Revision }), null, true, action, "owner", message, now);
+        Notify(c, "response");
+    }
+
     private void Notify(SupportCase c, string topic) => db.Notices.Add(new WorkNotice
     {
         CaseId = c.Id, Instance = c.Instance, Revision = c.Revision, CreatedAt = Now, Topic = topic
@@ -241,7 +250,8 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
     private IQueryable<ItemDecision> ItemHistory(SupportCase c) => db.Decisions.Where(d =>
         d.Instance == c.Instance && d.Kind == c.ItemKind && d.ItemId == c.ItemId).OrderByDescending(d => d.Position);
 
-    private async Task Decide(SupportCase c, bool hidden, bool temporary, CancellationToken ct)
+    /// <returns>Whether the item is hidden now.</returns>
+    private async Task<bool> Decide(SupportCase c, bool hidden, bool temporary, CancellationToken ct)
     {
         // A reversal clears only its own ground. The consumer receives the effective state,
         // including other legally separate notices, never an instruction to undo those.
@@ -266,6 +276,7 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
             Version = c.ItemVersion!, Hidden = hidden, Temporary = temporary, At = Now
         });
         Notify(c, "visibility");
+        return hidden;
     }
 
     public async Task<CaseView> Act(Guid id, Viewer viewer, CaseAction request, CancellationToken ct)
@@ -314,6 +325,8 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
                 await CheckItem(ticket, viewer, ticket.ItemKind, ticket.ItemId, false, ct);
             ticket.Act(request, viewer.Subject, viewer.Staff, Custody(ticket, viewer), now, owner, settings.SoleReviewer);
         }
+        // The cases whose reports had hidden the item until now, when it is visible again.
+        List<SupportCase> shown = [];
         var decision = request.Action is "restrict" or "restore" or "uphold" or "overturn" or "lift-restriction";
         if (decision && ticket.ItemId != null)
         {
@@ -325,7 +338,7 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
                     c.ItemId == ticket.ItemId && c.ItemVersion != ticket.ItemVersion &&
                     (c.ReceivedAt > ticket.ReceivedAt || c.History.Any(e => e.Action == "link-item" && e.At > ticket.ReceivedAt)), ct))
                 throw SupportCase.Stale();
-            await Decide(ticket, ticket.Restriction!.Value, false, ct);
+            var hidden = await Decide(ticket, ticket.Restriction!.Value, false, ct);
             // A single item decision resolves matching ordinary reports. Keep legal submissions independent.
             var related = duty || linked || ticket.Clocks.Any(k => k.IsDuty()) || ticket.Kind != "report" || ticket.Appealed ? [] : await Loaded.Where(c => c.Id != ticket.Id && c.Instance == ticket.Instance &&
                 c.ItemKind == ticket.ItemKind && c.ItemId == ticket.ItemId && c.ItemVersion == ticket.ItemVersion &&
@@ -346,6 +359,7 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
                     "The reported item was reviewed.", now);
                 Notify(sibling, "response");
             }
+            if (!hidden && request.Action == "restore") shown = related.Append(ticket).Where(c => c.History.Any(e => e.Action == "hide")).ToList();
         }
         var audience = request.Action switch
         {
@@ -387,6 +401,7 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
         Record(ticket, request.RequestId, hash, viewer.Subject, viewer.Staff, action, audience, message, now);
         if (audience != "internal") Notify(ticket, viewer.Staff ? "response" : request.Action);
         if (request.Action == "escalate" || action.StartsWith("failed/", StringComparison.Ordinal)) Notify(ticket, "urgent");
+        foreach (var item in shown) TellOwner(item, "show", "A moderator has looked at it. It is visible again.", now);
         await Save(ct);
         await transaction.CommitAsync(ct);
         return await Opened(ticket, viewer, ct);
@@ -465,6 +480,7 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
         {
             ticket.Priority = "urgent";
             await Decide(ticket, true, true, ct);
+            TellOwner(ticket, "hide", "Several people reported it, so it is hidden until a moderator has looked at it.", now);
         }
         Notify(ticket, ticket.Priority);
         await Save(ct);
