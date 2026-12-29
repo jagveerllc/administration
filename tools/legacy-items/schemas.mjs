@@ -11,7 +11,9 @@ const current = {
   history: [...legacy.history, ...delta.history]
 }
 
-export const sources = [legacy.history.at(-1), current.history.at(-1)]
+// The creator migrations leave all report, restriction and staff tables unchanged.
+const creators = { tables: current.tables, history: [...current.history, ...pins['source-creators'].history] }
+export const sources = [legacy, current, creators].map(schema => schema.history.at(-1))
 export const target = pins.target.history.at(-1)
 
 function matches(schema) {
@@ -22,5 +24,6 @@ function matches(schema) {
 }
 
 export const sourcePin = `CASE WHEN ${matches(legacy)} THEN '${sources[0]}'
-  WHEN ${matches(current)} THEN '${sources[1]}' END`
+  WHEN ${matches(current)} THEN '${sources[1]}'
+  WHEN ${matches(creators)} THEN '${sources[2]}' END`
 export const targetMatches = matches(pins.target)
