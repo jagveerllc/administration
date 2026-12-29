@@ -86,4 +86,39 @@ public sealed class CaseMaintenanceTests
         Assert.Equal(1, await db.Cases.CountAsync(c => c.Contact == null && c.RedactedAt != null));
         Assert.Equal(2, await db.Cases.CountAsync(c => c.Contact != null && c.RedactedAt == null));
     }
+
+    [Fact]
+    public async Task A_relay_receipt_does_not_acknowledge_an_unassigned_emergency()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var factory = new TestDb(connection);
+        await using var db = factory.CreateDbContext();
+        await db.Database.EnsureCreatedAsync();
+        var at = DateTime.UtcNow.AddMinutes(-6);
+        foreach (var source in new[] { "unclaimed", "assigned", "closed", "foreign" })
+        {
+            var item = new SupportCase
+            {
+                Instance = source == "foreign" ? "south" : "north", ReceivedAt = at,
+                Kind = "threat", Reference = source, Status = source == "closed" ? "closed" : "new"
+            };
+            item.Route(["threat"], at);
+            db.Cases.Add(item);
+            db.Notices.Add(new WorkNotice { CaseId = item.Id, Instance = item.Instance, Revision = 1,
+                Topic = "urgent", CreatedAt = at, DeliveredAt = at });
+            if (source == "assigned")
+                item.History.Add(new CaseEntry { CaseId = item.Id, RequestId = Guid.NewGuid(), Subject = "specialist",
+                    Action = "assign", Revision = 2, Staff = true, Message = "On duty", Audience = "internal",
+                    At = at.AddMinutes(2), Fingerprint = "receipt" });
+        }
+        await db.SaveChangesAsync();
+        using var sink = new Sink();
+        var worker = new CaseMaintenance(factory, TimeProvider.System, new() { Queues = [new() { Id = "north" }] }, sink);
+        await worker.Process(default);
+        await worker.Process(default);
+        var escalation = await db.Notices.SingleAsync(n => n.Topic == "deputy");
+        Assert.Equal("unclaimed", (await db.Cases.FindAsync(escalation.CaseId))!.Reference);
+        Assert.Null(escalation.DeliveredAt);
+    }
 }

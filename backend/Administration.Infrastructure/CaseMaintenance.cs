@@ -8,6 +8,13 @@ namespace Administration.Infrastructure;
 public sealed class CaseMaintenance(IDbContextFactory<OperationsDb> factory, TimeProvider clock, SupportSettings settings,
     IHttpClientFactory clients)
 {
+    // Transport success is not a human acknowledgement. A reviewer must take responsibility
+    // after the alert. Closing the case also ends escalation.
+    public static IQueryable<WorkNotice> Unacknowledged(OperationsDb db, string[] queues) =>
+        db.Notices.Where(n => queues.Contains(n.Instance) && (n.Topic == "urgent" || n.Topic.StartsWith("overdue-")) &&
+            db.Cases.Any(c => c.Id == n.CaseId && c.Status != "closed") &&
+            !db.Entries.Any(e => e.CaseId == n.CaseId && e.Revision > n.Revision && e.Staff && e.Action == "assign"));
+
     public async Task Process(CancellationToken ct)
     {
         var queues = settings.Queues.Select(q => q.Id).ToArray();
@@ -32,6 +39,17 @@ public sealed class CaseMaintenance(IDbContextFactory<OperationsDb> factory, Tim
                 });
             }
         }
+        var alertCutoff = now.AddMinutes(-5);
+        var unclaimed = await Unacknowledged(db, queues)
+            .Where(n => n.CreatedAt <= alertCutoff && !db.Notices.Any(d =>
+                d.CaseId == n.CaseId && d.Revision == n.Revision && d.Topic == "deputy"))
+            .OrderBy(n => n.CreatedAt).Take(100).ToArrayAsync(ct);
+        foreach (var alert in unclaimed.DistinctBy(n => (n.CaseId, n.Revision)))
+            db.Notices.Add(new WorkNotice
+            {
+                Instance = alert.Instance, CaseId = alert.CaseId, Revision = alert.Revision,
+                Topic = "deputy", CreatedAt = now
+            });
         if (settings.RetentionDays is { } days)
         {
             var cutoff = now.AddDays(-days);
@@ -56,7 +74,8 @@ public sealed class CaseMaintenance(IDbContextFactory<OperationsDb> factory, Tim
         if (settings.DispatchUrl == null) return;
         using var client = clients.CreateClient("support-dispatch");
         var pending = await db.Notices.Where(n => queues.Contains(n.Instance) && n.DeliveredAt == null)
-            .OrderByDescending(n => n.Topic == "urgent" || n.Topic.StartsWith("overdue-"))
+            .OrderByDescending(n => n.Topic == "deputy")
+            .ThenByDescending(n => n.Topic == "urgent" || n.Topic.StartsWith("overdue-"))
             .ThenBy(n => n.CreatedAt).Take(100).ToArrayAsync(ct);
         foreach (var notice in pending)
         {

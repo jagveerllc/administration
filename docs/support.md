@@ -125,3 +125,13 @@ change a backup or override a hold.
 
 See [offline preservation](evidence.md) and [migration limits](migration.md) before switching
 a service or moving case material. Keep custody and approval records separate from public replies.
+
+## Acknowledging urgent work
+
+For an urgent or overdue alert choose **Assign to me** after receiving the alert. If nobody
+claims or closes it within five minutes the worker queues a `deputy` notice, even if the first
+page was accepted by the relay. Configure that topic to reach a second human. The health endpoint
+also reports the oldest pending notice and the number of cases with unacknowledged alerts.
+Monitor those fields independently from the site. If delivery stops, a duty reviewer must
+inspect pending work and contact the deputy directly. Exercise the failure path with synthetic
+cases and record time to acknowledgment and visibility changes.

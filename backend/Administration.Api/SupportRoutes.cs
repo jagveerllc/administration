@@ -54,6 +54,9 @@ internal static class SupportRoutes
             {
                 DispatchConfigured = settings.DispatchUrl != null,
                 Pending = await db.Notices.CountAsync(n => queues.Contains(n.Instance) && n.DeliveredAt == null, ct),
+                OldestPending = await db.Notices.Where(n => queues.Contains(n.Instance) && n.DeliveredAt == null)
+                    .MinAsync(n => (DateTime?)n.CreatedAt, ct),
+                Unacknowledged = await CaseMaintenance.Unacknowledged(db, queues).Select(n => n.CaseId).Distinct().CountAsync(ct),
                 Overdue = await db.Cases.CountAsync(c => queues.Contains(c.Instance) && c.DueAt < now, ct),
                 Feeds = await db.Heads.Where(h => queues.Contains(h.Instance)).ToArrayAsync(ct)
             };
