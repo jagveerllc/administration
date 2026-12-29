@@ -1,5 +1,5 @@
 -- Run as schema owner on a dedicated, already migrated installation. Never pass credentials as variables.
--- psql -X -v operator_role=ops_console -v support_role=ops_public -f charts/postgresql/access.sql
+-- psql -X -v operator_role=ops_console -v support_role=ops_public -f deploy/postgresql/access.sql
 -- Omit support_role for installations without the public server.
 \set ON_ERROR_STOP on
 BEGIN;
@@ -51,6 +51,8 @@ GRANT SELECT, INSERT ON "Reads", "Commands", "Decisions", "Duplicates" TO :"oper
 GRANT UPDATE ("CompletedAt", "Rejected", "AppliedRevision") ON "Commands" TO :"operator_role";
 GRANT SELECT, INSERT, UPDATE ON "Cases", "Clocks", "Heads", "Notices" TO :"operator_role";
 GRANT SELECT, INSERT, UPDATE ("Message", "Subject") ON "Entries" TO :"operator_role";
+-- What was reported is deleted when a case's retention ends.
+GRANT SELECT, INSERT, DELETE ON "Copies" TO :"operator_role";
 
 \if :{?support_role}
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM :"support_role";
@@ -65,7 +67,7 @@ DECLARE principal text := current_setting('administration.support');
 BEGIN
     IF EXISTS (
         SELECT 1 FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace
-          AND c.relname IN ('Decisions', 'Heads', 'Commands', 'Reads', '__EFMigrationsHistory')
+          AND c.relname IN ('Copies', 'Decisions', 'Heads', 'Commands', 'Reads', '__EFMigrationsHistory')
           AND has_any_column_privilege(principal, c.oid, 'SELECT,INSERT,UPDATE')
     ) OR has_column_privilege(principal, 'public."Cases"', 'Restriction', 'UPDATE')
       OR has_column_privilege(principal, 'public."Cases"', 'Held', 'UPDATE')

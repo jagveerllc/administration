@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using System.Net;
 using Administration.Application;
@@ -28,12 +29,14 @@ public sealed class CaseMaintenanceTests
         public HttpClient CreateClient(string name) => new(this, false);
         public bool Available { get; set; }
         public List<string> Requests { get; } = [];
+        public List<string> Bodies { get; } = [];
         public Func<string, Task>? DuringSend { get; set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             Assert.Equal("https://relay.example.org/dispatch", request.RequestUri?.AbsoluteUri);
-            Assert.DoesNotContain("confidential", await request.Content!.ReadAsStringAsync(ct));
+            Bodies.Add(await request.Content!.ReadAsStringAsync(ct));
+            Assert.DoesNotContain("confidential", Bodies[^1]);
             Requests.Add(Assert.Single(request.Headers.GetValues("Idempotency-Key")));
             if (DuringSend != null) await DuringSend(Requests[^1]);
             return new(Available ? HttpStatusCode.NoContent : HttpStatusCode.ServiceUnavailable);
@@ -41,14 +44,15 @@ public sealed class CaseMaintenanceTests
     }
 
     // Exercise both sides of an appeal against the same isolated database and clock.
-    private sealed class AppealCase(ConsoleFactory app, Clock clock, Sink sink)
+    private sealed class AppealCase(ConsoleFactory app, Clock clock, Sink sink, bool recipients = false)
     {
         private readonly IDbContextFactory<OperationsDb> _factory = app.Services.GetRequiredService<IDbContextFactory<OperationsDb>>();
         private readonly SupportSettings _settings = new()
         {
             Queues = [new() { Id = "appeal-" + Guid.NewGuid().ToString("N"), ItemKinds = ["notice"], Reviewers = ["staff", "deputy"],
                 Specialists = ["staff", "deputy"], Custodians = ["staff"] }],
-            DispatchUrl = "https://relay.example.org/dispatch", DispatchKey = "for-tests", RetentionDays = 90
+            DispatchUrl = "https://relay.example.org/dispatch", DispatchKey = "for-tests", RetentionDays = 90,
+            DispatchRecipients = recipients
         };
         public string Queue => _settings.Queues[0].Id;
         private CaseDesk Desk(OperationsDb db) =>
@@ -150,6 +154,51 @@ public sealed class CaseMaintenanceTests
         await ticket.Process();
         Assert.True(await original.AnyAsync(c => c.RedactedAt != null && c.Owner == null && c.Applicant == null));
         Assert.False(await db.Entries.AnyAsync(e => e.CaseId == ticket.Id && (e.Message != "" || !e.Staff && e.Subject != null)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_response_names_its_readers_only_for_a_receiver_that_knows_them(bool recipients)
+    {
+        await using var app = new ConsoleFactory();
+        using var host = app.Connect();
+        await using var db = app.Database();
+        using var sink = new Sink { Available = true };
+        var ticket = new AppealCase(app, new Clock(), sink, recipients);
+        await ticket.Report();
+        await ticket.Act("staff", "restrict");
+        await ticket.Process();
+        var bodies = sink.Bodies.Where(b => b.Contains(ticket.Id.ToString())).Select(b => JsonDocument.Parse(b).RootElement).ToList();
+        var response = bodies.Single(b => b.GetProperty("topic").GetString() == "response");
+        Assert.All(bodies.Where(b => b.GetProperty("topic").GetString() != "response"), b => Assert.False(b.TryGetProperty("recipients", out _)));
+        Assert.Equal(recipients, response.TryGetProperty("recipients", out var people));
+        if (recipients)
+            Assert.Equal(["author owner", "claimant applicant"], people.EnumerateArray()
+                .Select(p => p.GetProperty("subject").GetString() + " " + p.GetProperty("audience").GetString()));
+    }
+
+    [Fact]
+    public async Task Retention_deletes_the_copies_with_the_words_of_a_case()
+    {
+        await using var app = new ConsoleFactory();
+        using var host = app.Connect();
+        await using var db = app.Database();
+        using var sink = new Sink { Available = true };
+        var clock = new Clock();
+        var ticket = new AppealCase(app, clock, sink);
+        await ticket.Report();
+        db.Copies.Add(new CaseCopy { RequestId = Guid.NewGuid(), CaseId = ticket.Id, At = clock.Now.UtcDateTime, Content = "{}" });
+        await db.SaveChangesAsync();
+        await ticket.Act("staff", "restore");
+        await ticket.Process();
+        clock.Now = clock.Now.AddDays(89);
+        await ticket.Process();
+        Assert.True(await db.Copies.AnyAsync(c => c.CaseId == ticket.Id));
+        clock.Now = clock.Now.AddDays(2);
+        await ticket.Process();
+        Assert.False(await db.Copies.AnyAsync(c => c.CaseId == ticket.Id));
+        Assert.NotNull((await db.Cases.AsNoTracking().SingleAsync(c => c.Id == ticket.Id)).RedactedAt);
     }
 
     [Theory]

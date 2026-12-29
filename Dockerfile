@@ -20,8 +20,9 @@ RUN chmod -R a+rX /app
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0@sha256:482bca7e7729e4a3231f67968b91a9ae167943e8d9f1c9b3e8f4ec0216c3afeb
 WORKDIR /app
-ENV ASPNETCORE_HTTP_PORTS=8080
-EXPOSE 8080
+# 8080 is for browsers. 8081 has what the products' servers call and the readiness probe: never publish it.
+ENV ASPNETCORE_HTTP_PORTS="8080;8081" ADMINISTRATION_INTERNAL_PORT=8081
+EXPOSE 8080 8081
 COPY --from=api /app/ ./
 ARG REVISION=dev
 LABEL org.opencontainers.image.source=https://github.com/jagveerllc/administration \

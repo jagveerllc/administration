@@ -24,13 +24,13 @@ an item has an existing public link. Verify independent profile holds after an i
    independently. Configure [private provider routes](providers.md), pin each manifest and grant
    only the required actions. Restrict `/internal/` to the service network. Freeze the old queue,
    reconcile [legacy cases](migration.md) and test each feed before handing over reports.
-2. Remove `Operator:Subjects` in Ayrport and `Catalogs:Curators` in Biostox. Set the approved
+2. Remove `Catalogs:Curators` in Biostox. In Ayrport, `Operator:Subjects` keeps read access to hidden titles
+   for handling reports, and nothing else once Administration is on. Remove who doesn't need that. Set the approved
    `Administration:Subjects` on each provider. Replace every replica and refresh browser sessions.
    An old replica can still honor its previous settings. A failed private service must leave
    the delegated product controls unavailable.
 3. In Ayrport, check a former operator and a delegated subject using ordinary sign-in.
-   Neither should see feature controls, manage jams, preview future themes or gain hidden-title
-   access through those roles. Test the former featured and jam write routes, then an editor
+   Neither should see feature controls, manage jams or preview future themes. Test the former featured and jam write routes, then an editor
    removing their own entry. Set `Administration:JamsEnabled` separately and pin the matching
    manifest. During a founding catalog release, jams stay unavailable. The
    `FoundingCatalog` workspace, publisher and automation lists restrict publication in addition

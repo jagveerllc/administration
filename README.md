@@ -4,10 +4,10 @@ Administration is a private operator console for self-hosted installations. One 
 several services, including two installations of the same product. Each service describes the
 resources it exposes, checks its own access rules and executes changes against its own database.
 
-This development release includes the private console and an optional public Support site.
+It has a private console and an optional public Support site.
 Operators can review a change, complete a provider form, record a reason and retry an uncertain result.
 Support handles guest receipts, member history, private replies, case review and appeals. Each deployment
-chooses which queues and services to connect. Existing services continue to work before cutover.
+chooses which queues and services to connect. A service keeps its own controls until you connect it.
 
 - [Configure Support, urgent notices, case access and decisions](docs/support.md)
 - [Deliver case notifications through a private relay](docs/relay.md)

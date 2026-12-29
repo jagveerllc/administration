@@ -1,0 +1,43 @@
+{{- /* Renders nothing: it stops an install whose values contradict each other. The server checks its own settings when it starts. */}}
+{{- $v := .Values }}
+{{- if not $v.externalDatabase.host }}
+{{- fail "externalDatabase.host is required" }}
+{{- end }}
+{{- if not $v.secrets.existingSecret }}
+{{- fail "secrets.existingSecret is required: the name of a Secret with database-password and the keys that NOTES lists" }}
+{{- end }}
+{{- range $component := list "backend" "support" }}
+{{- $w := index $v $component }}
+{{- if ge (int $w.shutdownDelaySeconds) (int $w.terminationGracePeriodSeconds) }}
+{{- fail (printf "%s.terminationGracePeriodSeconds must be longer than %s.shutdownDelaySeconds (it covers the wait and the shutdown after it)" $component $component) }}
+{{- end }}
+{{- end }}
+{{- if and $v.support.enabled (not $v.config.support.enabled) }}
+{{- fail "support.enabled needs config.support.enabled" }}
+{{- end }}
+{{- if and $v.support.enabled $v.config.support.public }}
+{{- fail "config.support describes the console: leave out public. support.enabled starts the public surface beside it" }}
+{{- end }}
+{{- range $section := list "Administration" "Support" "ForwardedHeaders" "Database" }}
+{{- if hasKey $v.config.extraAppSettings $section }}
+{{- fail (printf "config.extraAppSettings.%s: set it in its own value instead" $section) }}
+{{- end }}
+{{- end }}
+{{- if and $v.serviceAccount.create (eq (include "administration.migrationServiceAccountName" .) (include "administration.serviceAccountName" .)) }}
+{{- fail "database.migrationJob.serviceAccount.name must differ from serviceAccount.name: the chart creates both" }}
+{{- end }}
+{{- if and $v.ingress.enabled $v.httpRoute.enabled }}
+{{- fail "Enable either ingress or httpRoute, not both" }}
+{{- end }}
+{{- if and $v.httpRoute.enabled (not $v.httpRoute.parentRefs) }}
+{{- fail "httpRoute.enabled needs httpRoute.parentRefs" }}
+{{- end }}
+{{- $entrances := include "administration.entrances" . | fromYamlArray }}
+{{- if and (or $v.ingress.enabled $v.httpRoute.enabled) (not $entrances) }}
+{{- fail "A route needs a host: ingress.hosts or httpRoute.hostnames for the console, support.hostnames for Support" }}
+{{- end }}
+{{- $hosts := list }}
+{{- range $entrances }}{{ $hosts = concat $hosts .hosts }}{{ end }}
+{{- if ne (len $hosts) (len (uniq $hosts)) }}
+{{- fail "The console and Support need hosts of their own" }}
+{{- end }}

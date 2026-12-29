@@ -22,6 +22,8 @@ if (args is ["inspect", var instanceId, var filePath])
 }
 
 var builder = WebApplication.CreateBuilder(args);
+// What the chart writes, without secrets.
+builder.Configuration.AddJsonFile("config/appsettings.extra.json", optional: true).AddEnvironmentVariables();
 if (Environment.GetEnvironmentVariable("ADMINISTRATION_CONFIG") is { Length: > 0 } file)
 {
     // Mounted secrets are mandatory when configured. Restart all replicas after a grant or key change.
@@ -43,8 +45,12 @@ if (await builder.MigrateOnlyAsync()) return;
 
 var settings = builder.Configuration.GetRequiredSection("Administration").Get<Registration>(o => o.ErrorOnUnknownConfiguration = true)
     ?? throw new InvalidOperationException("Administration configuration is required.");
-settings.Validate(builder.Environment.IsDevelopment());
 var support = builder.Configuration.GetSection("Support").Get<SupportSettings>(o => o.ErrorOnUnknownConfiguration = true) ?? new();
+var surface = builder.Configuration["ADMINISTRATION_SURFACE"];
+if (surface is not (null or "operator" or "support") || surface == "operator" && support.Public)
+    throw new InvalidOperationException("Registration does not match the selected surface.");
+if (surface == "support" && !support.Public) (settings, support) = (settings.ForMembers(), support.ForMembers());
+settings.Validate(builder.Environment.IsDevelopment());
 support.Validate(settings);
 // A staged installation can verify static assets and readiness before any writer starts.
 // Treat a misspelled switch as an invalid release rather than activating by accident.
@@ -54,9 +60,6 @@ var staged = builder.Configuration["ADMINISTRATION_STAGED"] switch
     "false" or null => false,
     _ => throw new InvalidOperationException("ADMINISTRATION_STAGED must be true or false.")
 };
-var surface = Environment.GetEnvironmentVariable("ADMINISTRATION_SURFACE");
-if (surface != null && surface != (support.Public ? "support" : "operator"))
-    throw new InvalidOperationException("Registration does not match the selected surface.");
 builder.Services.AddSingleton(support);
 builder.Services.AddScoped<CaseDesk>();
 builder.Services.AddScoped<TeamOwnership>();
@@ -168,13 +171,14 @@ var app = builder.Build();
 // A missing database stops the start instead of the first request.
 _ = app.Services.GetRequiredService<IOptions<DatabaseOptions>>().Value.ConnectionString;
 app.UseHosting();
-// The products' servers call a port of their own. Then no mistake in the routing to the other one can publish these addresses.
+// The products' servers and the readiness probe use a port of their own. Then no mistake in the routing to the other one can
+// publish these addresses.
 if (builder.Configuration.GetValue<int?>("ADMINISTRATION_INTERNAL_PORT") is { } internalPort)
     app.Use((context, next) =>
     {
         var path = context.Request.Path;
-        var service = path.StartsWithSegments("/internal");
-        if (context.Connection.LocalPort == internalPort ? service || path.StartsWithSegments("/health") : !service) return next(context);
+        var inside = path.StartsWithSegments("/internal") || path.StartsWithSegments("/health/ready");
+        if (inside == (context.Connection.LocalPort == internalPort)) return next(context);
         context.Response.StatusCode = StatusCodes.Status404NotFound;
         return Task.CompletedTask;
     });

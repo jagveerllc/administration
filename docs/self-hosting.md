@@ -1,7 +1,8 @@
 # Self-host Administration
 
 Use a private HTTPS origin dedicated to operators. The Angular console and ASP.NET API share
-one container listening on port 8080. PostgreSQL 17 holds the operations journal. The
+one container. It listens on port 8080 for browsers and on port 8081 for the products' servers and the readiness
+probe. PostgreSQL 17 holds the operations journal. The
 installer needs access to your identity provider and the private backends of the services you manage.
 
 ## Configure access
@@ -22,7 +23,7 @@ installer needs access to your identity provider and the private backends of the
 
 Supply a JSON file at the absolute path in `ADMINISTRATION_CONFIG`. Normal ASP.NET environment
 variables override individual values. Keep arrays in one place to avoid merged configuration entries.
-Use `ConnectionStrings:Administration` for a dedicated PostgreSQL database and
+Use `ConnectionStrings:Database` for a dedicated PostgreSQL database and
 `Administration:SupportUrl` only for an existing, separate support site. Provider origins must use
 HTTPS and contain no path, trailing slash, query or credentials. Only Development permits loopback HTTP.
 
@@ -47,10 +48,11 @@ chmod 0444 secrets/registration.json
 docker compose build console
 docker compose up -d --no-build
 docker compose ps -a
-curl -f http://127.0.0.1:5290/health/ready
+curl -f http://127.0.0.1:5292/health/ready
 ```
 
-A successful migration exits with code 0. The console starts after it and listens on host loopback.
+A successful migration exits with code 0. The console starts after it on `127.0.0.1:5290`. Port 5292 is the private port:
+only products' servers may reach it.
 Use this local example only for rehearsal. It shares a single database owner credential but places
 the console, optional public service and migration job on separate database networks. Only the two
 serving processes have outbound networks. Terminate TLS at a private reverse proxy. Follow the
@@ -62,135 +64,73 @@ document under their respective approved origins.
 
 ## Kubernetes
 
-Build the [image](../Dockerfile) for your deployment and record its immutable digest.
-The chart creates ClusterIP services on port 8080. Routing and network policies are off by
-default for compatibility with installations that supply them externally. For a new deployment
-start with the [hardened example](../charts/tests/hardened.yaml). Replace every example value.
-Keep the installation's values file outside Git. It names Secrets and contains no credentials.
+The chart in [charts/administration](../charts/administration) runs both sites from one image, with one settings file and
+one Secret. Its [values](../charts/administration/values.yaml) explain every setting.
+
+| Component | What it serves | Service |
+| --- | --- | --- |
+| `backend` | The operators' console and API on container port 8080. The private API for products and the readiness probe on 8081. It also runs the workers. | `<release>-administration-backend`, port 8080, for people. `<release>-administration-api`, port 8080, for products' servers (container port 8081). |
+| `support` | The public Support site on 8080. It has none of the console's routes, keys or reviewer lists. | `<release>-administration-support`, port 8080 |
 
 ### Database and credentials
 
-Use a dedicated PostgreSQL 17 database and a verified, encrypted connection. Back it up and
-rehearse the [recovery procedure](recovery.md) before changing schema. Use a schema owner
-and fresh unrelated runtime logins. The logins need CONNECT on this database but no elevated
-rights, group memberships, object ownership or CREATE privilege. Restrict other databases and
-remove default PUBLIC grants for this installation. Provision credentials through your secret
-manager. Never pass passwords to Helm or put credentials in an image.
+Use a dedicated PostgreSQL 17 database that is backed up, with an encrypted connection, and rehearse the
+[recovery procedure](recovery.md) before changing schema. The chart brings no database.
 
-Create a dedicated namespace with restricted Pod Security, default-deny ingress and egress,
-encrypted Secrets and narrowly scoped RBAC. A user able to launch Pods in this namespace
-can effectively access its Secrets. Supply separate, versioned Secrets in this namespace, each
-with a single `registration.json` key containing its own `ConnectionStrings.Administration`.
-Use the same database for all three.
+`secrets.existingSecret` names a Secret in the release's namespace. It has `database-password` and one key for each credential
+that the settings call for:
 
-| Helm value | Server or job | Contents |
-| --- | --- | --- |
-| `registrationSecret` | Operator | Private provider registration, operator grants, optional private Support queues and service credentials, runtime login |
-| `migrationSecret` | Schema migration | Schema owner connection, `Administration.Authority`, `Administration.SourceUrl`, `Administration.Providers: []` and no Support section |
-| `supportSecret` | Optional public Support | Separate [public registration](../examples/support.json), public runtime login and any approved ownership credential |
+| Key | Needed for |
+| --- | --- |
+| `<provider id>-signing-key` | Each entry of `config.administration.providers` |
+| `<queue id>-support-key` | Each queue that a product sends to |
+| `<queue id>-<processor>-receipt-key` | Each entry of a queue's `receipts` |
+| `support-reviewer-key` | `config.support.review` |
+| `support-dispatch-key` | `config.support.dispatchUrl` |
+| `support-ownership-key` | `config.support.ownership`. Only the Support pods get it. |
 
-An empty `supportSecret` omits the public workload. Also disable `ingress.support` in that case.
-A legacy unhardened release without `migrationSecret` reuses its operator registration for DDL.
-Use `hardened: true` for an immutable digest, mandatory separate migration credential, and
-required explicit network policies. Distinct names do not establish database privileges. Verify
-the contents separately. The chart mounts only the selected file in each process. Use a new Secret
-name for every change so the deployment restarts with exactly the reviewed configuration.
+Leave these keys out of the values: the server reads them from the environment. A pod that starts without a key it needs
+stops with a message that names it. Restart both deployments after changing the Secret.
+
+A migration Job runs before each install and upgrade. Set `database.migrate` to `skip` to run
+`dotnet Administration.Api.dll migrate` yourself.
+
+To keep the public site away from the operators' journal, give each site a database login of its own. As the schema owner, run the
+[runtime grants](../deploy/postgresql/access.sql) after the first migration and after each upgrade that adds a table:
+
+```sh
+psql -X -v operator_role=ops_console -v support_role=ops_public -f deploy/postgresql/access.sql
+```
+
+Then set `Database__Username` and `Database__Password` through `backend.extraEnv` and `support.extraEnv`, with the password from a
+Secret. The Job keeps the schema owner's login. The logins need CONNECT on this database and nothing else: no elevated rights, group
+memberships, ownership or CREATE. The script refuses others, and it resets both logins' table grants. The public site necessarily
+reads shared case records. The API decides what an applicant sees.
 
 ### Network boundary
 
-Use a CNI that enforces both ingress and egress policies. Review existing policies first.
-Kubernetes combines allows across policies. The chart cannot revoke a broader namespace rule.
-Populate `networkPolicy` with bounded Kubernetes rules, each with explicit numeric ports and
-nonempty `from` or `to` peers. Use `namespaceSelector` and `podSelector` together on the same
-peer with nonempty `matchLabels`, or an approved `ipBlock.cidr`. Check overlap and post-NAT
-addresses against the actual cluster. Standard NetworkPolicy cannot filter DNS names or paths.
+- Serve the console on a host of its own, `httpRoute.hostnames` or `ingress.hosts`, behind your private entrance if you have one.
+  Support's hosts are in `support.hostnames`. Never give both sites the same host.
+- Never publish the `-api` service or port 8081. Products' servers in the same cluster call it, and `networkPolicy.apiIngressFrom`
+  names the ones that may. Without entries nobody may.
+- `networkPolicy.ingressFrom` names the gateway. `backendEgress` lists what only the console may reach, such as providers in the
+  cluster. `extraEgress` is for both sites and the migration Job, such as the database. NetworkPolicy needs a CNI that enforces it,
+  and it cannot filter DNS names or paths.
+- Set `config.forwardedHeaders` to your load balancer's addresses. Without them the per-visitor limits of Support count every
+  visitor as one.
+- Use HTTPS only. Turn off edge caching and the logging of URLs, bodies, authorization headers and case keys.
 
-- `dnsEgress` permits the resolver on UDP and TCP 53. `databaseEgress` permits PostgreSQL on
-  its TCP port. Only these two lists reach the migration job. It has no inbound rules.
-- `operatorEgress` permits approved issuer, provider, Accounts, receipt and dispatch origins
-  as required. `supportEgress` covers only enabled public features such as member authentication
-  and current ownership checks. Use dedicated destinations or enforcing egress gateways. The
-  backend's direct HTTP clients do not rely on environment proxy variables.
-- `operatorIngress` permits the private gateway on TCP 8080. `supportIngress` permits a separate
-  public gateway only to the Support Pod. Use non-overlapping peers and actual separate controllers.
-  Leave `probeIngress` empty for normal kubelet probes. For a CNI requiring extra probe sources,
-  allow only trusted individual node addresses (`/32` or `/128`). These peers can reach the entire
-  listener. Startup and liveness check `/health/live`. Readiness queries the corresponding tables
-  at `/health/ready`. Never publish these probes.
-- Require HTTPS-only listeners, trusted certificates, no path rewriting, and a private network
-  boundary on both private routes. A TLS Secret and an ingress class alone cannot guarantee this.
-  Deny unmatched hosts and paths. Disable edge caching and sensitive logging, including URLs,
-  bodies, authorization headers and case keys. Apply rate and body limits before forwarding.
-
-Enable individual chart routes under `ingress` only after rehearsal. Each needs `host`, `className`
-and `tlsSecret`. The chart requires hardened mode to manage ingress. If you use external routing,
-keep all three flags off and enforce the same allowlists.
-
-| Route | Destination | API paths |
-| --- | --- | --- |
-| `operator` | Release service, private | Exact `/api/config`, prefixes `/api/instances` and `/api/cases` |
-| `internal` | Release service, private products only | Prefix `/internal/support/v1` |
-| `support` | Release service with `-support` suffix, public | Prefix `/api/support` |
-
-The two private routes may share an origin with the same class and TLS Secret. In that case
-they merge into one Ingress. Restrict the internal prefix to the product network at the gateway.
-Support requires a separate host, controller class and TLS Secret. For each browser route set
-`assets` to the exact root filenames from that image's build with a leading slash. The chart
-adds exact `/` and `/index.html` and the static `/fonts` and `/media` prefixes. Never use a catch-all.
-For example, inspect these lists from the corresponding build stage before packaging.
+### Install and upgrade
 
 ```sh
-for surface in administrator support; do
-  printf '%s\n' "$surface"
-  find "spa/administration/dist/$surface/browser" -maxdepth 1 -type f ! -name index.html -printf '/%f\n' | sort
-done
+helm lint --strict charts/administration -f "$VALUES"
+helm upgrade --install ops charts/administration -n operators -f "$VALUES" --wait --timeout 6m
 ```
 
-### Stage migrations and traffic
-
-1. Review rendered objects and the schema diff on a disposable restore. Prepare a values file
-   for the selected image with routes initially disabled. Freeze writers before an incompatible
-   change. A pre-upgrade hook runs while older replicas can still be serving. Stop them first
-   if the change is incompatible. Never use mixed versions for an incompatible transition.
-2. For a first install or an upgrade needing new privileges, run the schema hook under a **new,
-   disposable release name**. It creates no serving workload. Inspect the result before granting
-   access. The hook installs its NetworkPolicy at weight -10 before the migration Job at -5.
-   A failed Job blocks rollout and has no automatic retry. Preserve diagnostics before retrying.
-
-   ```sh
-   helm lint --strict charts/administration -f "$VALUES"
-   helm template ops charts/administration -n operators -f "$VALUES"
-   helm install ops-schema charts/administration -n operators -f "$VALUES" \
-     --set migrationOnly=true --wait --timeout 6m
-   ```
-
-3. As the schema owner review and apply the [runtime grants](../charts/postgresql/access.sql)
-   in the migrated database. Use libpq connection settings from your protected environment.
-   Omit `-v support_role=ops_public` if there is no public site. The script resets the specified
-   roles' table grants in the dedicated public schema. Confirm actual privileges after migration.
-   The public server necessarily reads shared case records. The API enforces applicant visibility.
-   Its role has no journal or decision-feed access. Keep that workload inside the data boundary.
-
-   ```sh
-   psql -X -v operator_role=ops_console -v support_role=ops_public -f charts/postgresql/access.sql
-   helm uninstall ops-schema -n operators
-   helm upgrade --install ops charts/administration -n operators -f "$VALUES" --wait --timeout 6m
-   ```
-
-4. The serving release repeats pending migrations idempotently. Test readiness, denied and
-   read-only sign-in, a synthetic case, an authenticated product callback and private-only
-   accessibility. Verify Support cannot reach operator routes, product services or the journal.
-   Enable only the reviewed routes, rerender, then run the same Helm upgrade. Check TLS, actual
-   ingress class, DNS and denied paths from both networks before publishing DNS or allowing traffic.
-   For upgrades rotate browser asset lists with the image and use a maintenance window or a
-   separately verified traffic switch. The chart cannot atomically replace cached browser assets.
-
-Do not apply all output of `helm template` together through a generic manifest runner. That loses
-hook ordering. A separate deployment controller must apply isolation, run and verify the migration
-Job, check database grants and then start the servers before promoting routes. A Helm rollback
-cannot undo committed database changes. On failure keep traffic closed and recover the database
-and serving version together. Run `python3 -I -B -m unittest discover -s charts/tests` for the
-offline Helm and Compose packaging checks.
+Test readiness, a denied and a read-only sign-in, a synthetic case and a product's callback before publishing DNS. The migration
+Job runs while older replicas still serve, so stop them first for an incompatible change. A Helm rollback does not undo a
+migration. On failure keep traffic closed and restore the database and the serving version together.
+`charts/administration/ci/template-assertions.sh` checks what the chart renders.
 
 ## Operate and revoke
 
@@ -203,7 +143,7 @@ offline Helm and Compose packaging checks.
   Check provider receipts against incomplete journal rows before making a fresh decision.
 - Revoke urgent access in the provider first. Remove the affected grant and restart every console
   replica. Configuration is loaded at process startup. Use `docker compose up -d --force-recreate console`
-  or `kubectl rollout restart deployment/ops -n operators` after changes, including key rotations.
+  or `kubectl rollout restart deployment/ops-administration-backend -n operators` after changes, including key rotations.
   Never reuse an instance ID for another service. Removing a registration leaves its audit history intact.
 - Verify a read-only account, a denied account and a permitted change on a test instance before enabling
   staff access. The [security policy](../SECURITY.md) describes remaining deployment responsibilities.
@@ -217,8 +157,8 @@ queue permissions, public fallback, service keys, current owner checks and deliv
 
 Keep external routes closed throughout staging. Set the process environment variable
 `ADMINISTRATION_STAGED=true` on **every** operator and public pod before starting either API
-against the restored database. For Helm use `staged: true` with all three Ingress routes
-disabled. For local Compose, export the variable before starting the services. Both methods
+against the restored database. For Helm use `config.staged: true` with `ingress` and `httpRoute`
+off. For local Compose, export the variable before starting the services. Both methods
 keep the migration Job separate from the paused runtime setting. Verify that the **exact**
 image honors this switch on an isolated database before using it with any real records.
 Older images may ignore the variable. The

@@ -1,52 +1,308 @@
-# Supply your own immutable image and an existing Secret whose key is registration.json.
-image: ""
-registrationSecret: administration-registration
-# Use a separate database role with DDL permissions for the migration job if available.
-migrationSecret: ""
-# Supply a separate registration to enable the public Support workload.
-supportSecret: ""
-replicas: 1
-resources:
-  requests:
-    cpu: 100m
-    memory: 128Mi
-  limits:
-    memory: 512Mi
+# Default values for the Administration chart: the operators' console with its API and workers, and Support, the public surface.
+global:
+  # Required: the registry host that holds the Administration image, e.g.
+  # registry.example.com (there is no public image yet). Set
+  # image.repositoryPrefix to the path there, e.g. team/images.
+  imageRegistry: ""
+  # For private images, grant the cluster access or use e.g. [{name: registry-pull}].
+  imagePullSecrets: []
 
-# Require an immutable image digest, independent DDL credential and explicit NetworkPolicies.
-hardened: false
-# For a separate bootstrap release only. Runs the schema hook without deploying either server.
-migrationOnly: false
-# Pause API operations, case maintenance and receipt processing on both runtime surfaces.
-staged: false
-# Hostnames and TLS certificates are operator-managed. Class names refer to distinct controllers.
-# Supply the exact root asset filenames (including the leading /) for the corresponding built image.
-ingress:
-  operator:
-    enabled: false
-    host: ""
-    className: ""
-    tlsSecret: ""
-    assets: []
-  internal:
-    enabled: false
-    host: ""
-    className: ""
-    tlsSecret: ""
+image:
+  # The image is {global.imageRegistry}/{repositoryPrefix}/administration-backend: one for both servers.
+  repositoryPrefix: ""
+  # Image tag. Defaults to the chart's appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+nameOverride: ""
+fullnameOverride: ""
+# Used for the fully qualified address that NOTES gives the products.
+clusterDomain: cluster.local
+# Labels added to every resource.
+commonLabels: {}
+
+serviceAccount:
+  # Create a ServiceAccount for both servers and the migration Job. None of them uses the Kubernetes API.
+  create: true
+  # Name to use. Defaults to the release's full name when create is true.
+  name: ""
+  annotations: {}
+
+# Pod and container security contexts of every pod (restricted Pod Security Standard).
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  runAsNonRoot: true
+  capabilities:
+    drop:
+      - ALL
+
+# -----------------------------------------------------------------------------
+# Application configuration
+# -----------------------------------------------------------------------------
+
+# What /app/config/appsettings.extra.json says to both servers (docs/self-hosting.md, docs/support.md). No secrets: those come
+# from secrets.existingSecret. The server refuses names it doesn't know when it starts.
+config:
+  # ASPNETCORE_ENVIRONMENT.
+  environment: Production
+  # Answer only readiness and the web apps, and run no worker (docs/self-hosting.md, "Pause both surfaces before activation").
+  staged: false
+  # The Administration section, e.g.
+  #   authority: https://login.example.com/realms/example
+  #   sourceUrl: https://source.example.com/administration
+  #   allowPrivateHttp: true      # for providers of the same cluster, at http://
+  #   providers:
+  #     - id: north
+  #       name: North
+  #       origin: http://north-backend.north.svc.cluster.local:8080
+  #       manifestSha256: <64 hex characters>
+  #       grants: [{ subject: <the operator's subject>, permissions: [bulletins.read, bulletins.pin] }]
+  administration:
+    authority: ""
+    sourceUrl: ""
+    providers: []
+  # The Support section: the queues, who reviews them, and what the public surface needs. Leave out public.
   support:
     enabled: false
-    host: ""
-    className: ""
-    tlsSecret: ""
-    assets: []
+  forwardedHeaders:
+    # Addresses or ranges of the ingress controller or load balancer, e.g. [10.0.0.0/8]. Empty trusts the pod only.
+    # Google Cloud's external Application Load Balancer needs 35.191.0.0/16, 130.211.0.0/22 and its forwarding
+    # rule's address as a /32, with forwardLimit 2.
+    knownNetworks: []
+    forwardLimit: 1
+  # Other settings, such as Logging, as JSON in the same file. No secrets.
+  extraAppSettings: {}
 
-# Bounded Kubernetes NetworkPolicy rules. No implicit destinations or entire-cluster selectors.
+secrets:
+  # Required: an existing Secret. Its keys are database-password (unless externalDatabase.existingSecret has it) and, for what
+  # config names: <provider id>-signing-key, <queue id>-support-key, <queue id>-<processor>-receipt-key, support-reviewer-key,
+  # support-dispatch-key, and for the public surface alone support-ownership-key. Each key is 32 to 64 random bytes in Base64.
+  existingSecret: ""
+
+# -----------------------------------------------------------------------------
+# Database
+# -----------------------------------------------------------------------------
+
+database:
+  # How schema migrations run:
+  #   auto, job  a pre-install/pre-upgrade hook Job
+  #   skip       you run migrations yourself
+  migrate: auto
+  migrationJob:
+    # The Job's ServiceAccount, which has none of serviceAccount.annotations: the Job needs the database alone.
+    serviceAccount:
+      # Defaults to <fullname>-migrate, which the chart creates, or to serviceAccount.name with serviceAccount.create=false.
+      name: ""
+    backoffLimit: 2
+    activeDeadlineSeconds: 900
+    annotations: {}
+    podAnnotations: {}
+    resources: {}
+    # e.g. a database proxy as a native sidecar (restartPolicy: Always).
+    initContainers: []
+    extraVolumes: []
+    extraVolumeMounts: []
+    nodeSelector: {}
+    tolerations: []
+    affinity: {}
+
+# The chart brings no database. Use PostgreSQL 17 that is backed up and that nothing else shares.
+postgresql:
+  enabled: false
+externalDatabase:
+  # Required.
+  host: ""
+  port: 5432
+  name: administration
+  username: administration
+  # Npgsql SSL mode: Disable | Allow | Prefer | Require | VerifyCA | VerifyFull
+  sslMode: Require
+  # Read the password from this Secret instead of `secrets`.
+  existingSecret: ""
+  passwordKey: database-password
+  # Most connections each pod opens (Database:MaxPoolSize). Empty uses the application default of 100. Set it low for a small
+  # managed database: every pod of both servers has its own pool.
+  maxPoolSize: null
+
+# -----------------------------------------------------------------------------
+# Workloads
+# -----------------------------------------------------------------------------
+
+# The operators' console: its web app and API on 8080, the workers, and on a port of its own (8081) what the products' servers call.
+backend:
+  image:
+    # Full repository override, e.g. registry.example.com/administration-backend.
+    repository: ""
+    # Overrides image.tag for this component.
+    tag: ""
+    digest: "" # sha256:<64 lowercase hex characters> takes precedence over tags.
+  replicaCount: 1
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 768Mi
+  # The most /tmp may hold. A pod that writes more is replaced, so that it can't fill its machine's disk.
+  tmpSizeLimit: 256Mi
+  podAnnotations: {}
+  podLabels: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  topologySpreadConstraints: []
+  priorityClassName: ""
+  # Shutdown: a stopping pod keeps serving for shutdownDelaySeconds (a preStop sleep, on Kubernetes 1.30
+  # and later) while the load balancer or ingress stops sending it requests, then gets SIGTERM; without
+  # the wait, a rolling update drops the requests that still reach it. terminationGracePeriodSeconds
+  # covers the wait and the shutdown after it (in-flight requests finish within 30 s). 0 turns the wait off.
+  shutdownDelaySeconds: 60
+  terminationGracePeriodSeconds: 90
+  # Rollouts: a new pod counts as available only once it has been ready this long, so the load balancer is
+  # sending it requests before an old pod stops (a zone the Service had no pods in can take ~30 s to join).
+  minReadySeconds: 30
+  # Extra environment variables, e.g. Database__Username and Database__Password of a database role of its own
+  # (deploy/postgresql/access.sql).
+  extraEnv: []
+  extraEnvFrom: []
+  extraVolumes: []
+  extraVolumeMounts: []
+  # Sidecars, e.g. a database proxy.
+  extraContainers: []
+  initContainers: []
+  service:
+    type: ClusterIP
+    port: 8080
+    annotations: {}
+  startupProbe:
+    httpGet:
+      path: /health/live
+      port: http
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 24
+  livenessProbe:
+    httpGet:
+      path: /health/live
+      port: http
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 3
+  # Only the internal port answers it.
+  readinessProbe:
+    httpGet:
+      path: /health/ready
+      port: internal
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 3
+
+# Support, the public surface: people ask for help, follow their cases and appeal. The same image, without the console's API and
+# keys. What isn't explained here is as above.
+support:
+  # Needs config.support.enabled.
+  enabled: false
+  # Its own hosts, which the Ingress or HTTPRoute below sends here, e.g. [support.example.com].
+  hostnames: []
+  replicaCount: 1
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 768Mi
+  tmpSizeLimit: 256Mi
+  podAnnotations: {}
+  podLabels: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  topologySpreadConstraints: []
+  priorityClassName: ""
+  shutdownDelaySeconds: 60
+  terminationGracePeriodSeconds: 90
+  minReadySeconds: 30
+  extraEnv: []
+  extraEnvFrom: []
+  extraVolumes: []
+  extraVolumeMounts: []
+  extraContainers: []
+  initContainers: []
+  service:
+    type: ClusterIP
+    port: 8080
+    annotations: {}
+  startupProbe:
+    httpGet:
+      path: /health/live
+      port: http
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 24
+  livenessProbe:
+    httpGet:
+      path: /health/live
+      port: http
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 3
+  readinessProbe:
+    httpGet:
+      path: /health/ready
+      port: internal
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 3
+
+# -----------------------------------------------------------------------------
+# Traffic
+# -----------------------------------------------------------------------------
+
+# Everything on a host goes to its server, which has both the web app and the API. The console belongs behind a private entrance if
+# you have one: then leave hosts empty here, or give Support's own route in extraObjects.
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  # The console's host names, e.g. [admin.example.com]. Support's are in support.hostnames.
+  hosts: []
+  # e.g. [{secretName: administration-tls, hosts: [admin.example.com, support.example.com]}]
+  tls: []
+
+# Gateway API HTTPRoutes with the same routing as the Ingress.
+httpRoute:
+  enabled: false
+  annotations: {}
+  # e.g. [{name: my-gateway, namespace: gateway-system}]
+  parentRefs: []
+  # The console's.
+  hostnames: []
+
 networkPolicy:
   enabled: false
-  operatorIngress: []
-  supportIngress: []
-  probeIngress: []
-  dnsEgress: []
-  databaseEgress: []
-  operatorEgress: []
-  supportEgress: []
+  # Peers allowed to reach both servers on 8080, e.g. the ingress controller's namespace. Empty allows all sources.
+  ingressFrom: []
+  # Peers allowed to reach the internal API on 8081: the products' servers. Empty allows nobody.
+  apiIngressFrom: []
+  # Let the pods reach the internet (sign-in, providers and dispatch at public addresses), but not the cloud's metadata server.
+  allowExternalEgress: true
+  # More that both servers and the migration Job may reach, e.g. a database or an identity provider in the cluster.
+  extraEgress: []
+  # What only the console may reach: the providers and products in the cluster.
+  backendEgress: []
+
+podDisruptionBudget:
+  enabled: false
+  # Set one of maxUnavailable or minAvailable.
+  maxUnavailable: 1
+  minAvailable: null
+
+# Extra manifests rendered with the release (templated with tpl), e.g. an
+# ExternalSecret or a cloud-specific backend policy.
+extraObjects: []

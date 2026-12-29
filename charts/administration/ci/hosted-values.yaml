@@ -1,0 +1,84 @@
+# Both servers behind a Gateway of Google Cloud: its proxies' ranges, and its own address as a /32. One person reviews everything.
+serviceAccount:
+  name: administration-staging
+database:
+  migrationJob:
+    serviceAccount:
+      name: administration-migrate-staging
+externalDatabase:
+  sslMode: VerifyCA
+  maxPoolSize: 4
+config:
+  administration:
+    supportUrl: https://support.example.org
+    allowPrivateHttp: true
+    providers:
+      - id: north
+        name: North
+        origin: http://north-backend.north.svc.cluster.local:8080
+        manifestSha256: 9a6e1613a6ef83793a7a482f22ad56708925749b95fad97ab2ee52f43615c904
+        grants: [{ subject: operator, permissions: [bulletins.read, bulletins.pin] }]
+      - id: south
+        name: South
+        origin: http://south-backend.south.svc.cluster.local:8080
+        manifestSha256: 9a6e1613a6ef83793a7a482f22ad56708925749b95fad97ab2ee52f43615c904
+        grants: [{ subject: operator, permissions: [bulletins.read] }]
+  support:
+    enabled: true
+    fallbackEmail: help@example.org
+    soleReviewer: true
+    retentionDays: 180
+    dispatchUrl: http://accounts-api.accounts.svc.cluster.local:8080/internal/support/v1/accounts/notices
+    dispatchRecipients: true
+    memberClientId: support
+    review: { origin: "http://accounts-api.accounts.svc.cluster.local:8080", instanceId: accounts }
+    ownership: { origin: "http://accounts-api.accounts.svc.cluster.local:8080", instanceId: accounts }
+    queues:
+      - id: accounts
+        name: Accounts
+        reviewers: [operator]
+        specialists: [operator]
+        custodians: [operator]
+        itemKinds: [profile, agent]
+        receipts: [{ processor: account-deletion, origin: "http://accounts-api.accounts.svc.cluster.local:8080" }]
+      - id: north
+        name: North
+        reviewers: [operator]
+        itemKinds: [notice]
+        itemOrigin: http://north-backend.north.svc.cluster.local:8080
+      - id: south
+        name: South
+        reviewers: [operator]
+  forwardedHeaders:
+    knownNetworks: [35.191.0.0/16, 130.211.0.0/22, 203.0.113.10/32]
+    forwardLimit: 2
+support:
+  enabled: true
+  hostnames: [support.example.org]
+httpRoute:
+  enabled: true
+  parentRefs:
+    - { name: shared-gateway, namespace: gateway-system, sectionName: https }
+  hostnames: [admin.example.org]
+networkPolicy:
+  enabled: true
+  ingressFrom:
+    - ipBlock: { cidr: 35.191.0.0/16 }
+  apiIngressFrom:
+    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: north } }
+  extraEgress:
+    - to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: accounts } } }]
+      ports: [{ protocol: TCP, port: 8080 }]
+  backendEgress:
+    - to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: north } } }]
+      ports: [{ protocol: TCP, port: 8080 }]
+podDisruptionBudget:
+  enabled: true
+backend:
+  extraEnv:
+    - { name: Logging__LogLevel__Default, value: Warning }
+extraObjects:
+  - apiVersion: v1
+    kind: ConfigMap
+    metadata: { name: '{{ .Release.Name }}-extra' }
+    data: { EXTRA: rendered with tpl }

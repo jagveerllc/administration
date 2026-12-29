@@ -1,0 +1,35 @@
+Administration {{ include "administration.imageTag" (dict "root" . "image" .Values.backend.image) }} is installed as release "{{ .Release.Name }}" in namespace "{{ .Release.Namespace }}".
+{{- $entrances := include "administration.entrances" . | fromYamlArray }}
+{{- if or .Values.ingress.enabled .Values.httpRoute.enabled }}
+{{ range $entrances }}
+{{ eq .component "backend" | ternary "Console" "Support" }}: {{ range .hosts }}https://{{ . }} {{ end }}
+{{- end }}
+{{- else }}
+
+No Ingress or HTTPRoute is enabled. To see the console:
+
+  kubectl --namespace {{ .Release.Namespace }} port-forward svc/{{ include "administration.componentName" (list . "backend") }} 5290:{{ .Values.backend.service.port }}
+
+then open http://localhost:5290.
+{{- end }}
+
+The products' servers call it inside the cluster, never through a route, at
+  {{ include "administration.serviceUrl" (list . "api" 8080) }}
+{{- if .Values.networkPolicy.enabled }}
+from the namespaces in networkPolicy.apiIngressFrom.
+{{- end }}
+
+Secrets: read from the existing Secret "{{ .Values.secrets.existingSecret }}", which the chart can't check. With these settings it needs:
+{{- if not .Values.externalDatabase.existingSecret }}
+  - database-password
+{{- end }}
+{{- range $role := .Values.support.enabled | ternary (list "api" "support") (list "api") }}
+{{- range include "administration.secrets" (dict "root" $ "role" $role) | fromYamlArray }}
+  - {{ .key }}{{ if not .needed }} (if that queue's product sends bug reports){{ end }}
+{{- end }}
+{{- end }}
+A missing key leaves pods in CreateContainerConfigError (see `kubectl describe pod`).
+{{- if .Values.config.staged }}
+
+config.staged is true: both servers answer only readiness and their web apps until it is false.
+{{- end }}

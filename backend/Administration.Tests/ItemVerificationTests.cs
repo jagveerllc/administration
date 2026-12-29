@@ -16,13 +16,16 @@ public sealed class ItemVerificationTests
         public string Author { get; set; } = "publisher";
         public string Version { get; set; } = "v1";
         public int Calls { get; set; }
+        public bool Sole { get; init; }
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             Calls++;
             Assert.Equal($"https://items.example.test/internal/support/v1/{queue}/verify-item", request.RequestUri?.AbsoluteUri);
             Assert.Equal(Key, Assert.Single(request.Headers.GetValues("X-Instance-Key")));
             var data = await request.Content!.ReadFromJsonAsync<JsonElement>(ct);
-            Assert.Equal(3, data.EnumerateObject().Count());
+            // Products refuse a field they don't know, and only a single reviewer needs this one.
+            Assert.Equal(Sole ? 4 : 3, data.EnumerateObject().Count());
+            if (Sole) Assert.True(data.GetProperty("sole").GetBoolean());
             Assert.Equal("notice", data.GetProperty("kind").GetString());
             Assert.Equal(id, data.GetProperty("itemId").GetString());
             Assert.Equal("reviewer", data.GetProperty("reviewer").GetString());
@@ -81,6 +84,30 @@ public sealed class ItemVerificationTests
         var staff = saved.View("reviewer", true, false, DateTime.UtcNow);
         Assert.Equal("owner", staff.Messages.Last().Audience);
         Assert.Equal(3, staff.Messages.Last().Revision);
+    }
+
+    [Theory]
+    [InlineData("reviewer")]
+    [InlineData("workspace/team")]
+    public async Task The_only_reviewer_can_link_and_restrict_their_own_items(string author)
+    {
+        var queue = "sole-" + Guid.NewGuid().ToString("N");
+        var id = Guid.NewGuid().ToString();
+        using var product = new Product(queue, id) { Author = author, Sole = true };
+        // Nobody is asked whether the reviewer is independent of the team: there is no one else to decide.
+        await using var app = new ConsoleFactory { UseCases = true, Queue = queue, Items = product, Sole = true };
+        product.Key = app.MachineKey;
+        var reviewer = app.Connect("reviewer");
+        await using var db = app.Database();
+        var ticket = new SupportCase { Instance = queue, Kind = "report", Reference = "a link", ReceivedAt = DateTime.UtcNow };
+        ticket.Route(["report"], ticket.ReceivedAt);
+        db.Cases.Add(ticket);
+        await db.SaveChangesAsync();
+        var path = $"/api/cases/{ticket.Id}/actions";
+        (await reviewer.PostAsJsonAsync(path, new CaseAction(Guid.NewGuid(), 1, "link-item", "Checked") { ItemKind = "notice", ItemId = id }))
+            .EnsureSuccessStatusCode();
+        (await reviewer.PostAsJsonAsync(path, new CaseAction(Guid.NewGuid(), 2, "restrict", "Policy reason"))).EnsureSuccessStatusCode();
+        Assert.True((await db.Decisions.SingleAsync(d => d.CaseId == ticket.Id)).Hidden);
     }
 
     private sealed class Directory : HttpMessageHandler

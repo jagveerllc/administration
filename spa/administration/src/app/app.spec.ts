@@ -615,6 +615,61 @@ describe('Operator console', () => {
     session.config.set({});
   });
 
+  it('shows a copy of the report only when asked, as text and pictures', async () => {
+    session.config.set({ casesEnabled: true });
+    await list();
+    await click('Cases');
+    const id = '12345678-0000-4000-8000-abc123abc123';
+    const record = {
+      id,
+      kind: 'report',
+      status: 'new',
+      instance: 'east',
+      categories: [],
+      revision: 1,
+      messages: [],
+      receivedAt: new Date().toISOString(),
+      actions: [],
+      priority: 'routine',
+      held: false,
+      hasCopies: true,
+    };
+    http.expectOne('/api/cases').flush({ items: [record] });
+    await render();
+    await click('Report content');
+    http.expectOne('/api/cases/' + id).flush(record);
+    await render();
+    const copies = '/api/cases/' + id + '/copies';
+    http.expectNone(copies);
+    expect(root.querySelector('main img')).toBeNull();
+    await click('Show what was reported');
+    http.expectOne(copies).flush(null, { status: 503, statusText: 'Unavailable' });
+    await render();
+    expect(root.textContent).toContain('Could not load what was reported');
+    await click('Show what was reported');
+    const request = http.expectOne(copies);
+    expect(request.request.headers.get('Authorization')).toBe('Bearer spec-token');
+    request.flush([
+      {
+        at: record.receivedAt,
+        copy: {
+          url: 'javascript:alert(1)',
+          text: '<img src="https://invalid.test/action">',
+          images: [{ type: 'image/png', data: 'iVBORw0KGgo=' }],
+          log: 'TypeError: x',
+        },
+      },
+    ]);
+    await render();
+    expect(root.textContent).toContain('<img src="https://invalid.test/action">');
+    expect(root.querySelector('pre')?.textContent).toBe('TypeError: x');
+    expect(
+      [...root.querySelectorAll<HTMLImageElement>('main img')].map((image) => image.src)
+    ).toEqual(['data:image/png;base64,iVBORw0KGgo=']);
+    expect(root.querySelector('article a')?.getAttribute('href')).toMatch(/^unsafe:/);
+    session.config.set({});
+  });
+
   it('rejects path injection and oversized search inputs before transport', async () => {
     await expect(api.manifest('../admin')).rejects.toThrow();
     await expect(api.page('east', 'a/../../b', '')).rejects.toThrow();

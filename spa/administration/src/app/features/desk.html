@@ -22,6 +22,78 @@
         (reload)="open(item.id)"
         (login)="session.login()"
       />
+      @if (item.hasCopies) {
+        <section class="mt-6 space-y-3" aria-labelledby="reported">
+          <h2 class="section-title" id="reported" i18n>What was reported</h2>
+          @if (copies(); as shown) {
+            @for (entry of shown; track $index) {
+              <article class="card space-y-3 p-4 text-sm">
+                <p class="hint">
+                  <span i18n>As the product showed it</span>
+                  <time [attr.datetime]="entry.at"> {{ entry.at | date: 'medium' }}</time>
+                </p>
+                @if (entry.copy.url; as url) {
+                  <a
+                    class="link wrap-anywhere"
+                    [href]="url"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    >{{ url }}</a
+                  >
+                }
+                @if (entry.copy.text) {
+                  <p class="wrap-anywhere whitespace-pre-wrap" dir="auto">{{ entry.copy.text }}</p>
+                }
+                @if (entry.copy.context) {
+                  <p class="wrap-anywhere whitespace-pre-wrap text-fg-2" dir="auto">
+                    {{ entry.copy.context }}
+                  </p>
+                }
+                @for (picture of pictures(entry); track $index) {
+                  <img
+                    class="max-w-full rounded-lg border border-line"
+                    [src]="picture"
+                    alt="Reported picture {{ $index + 1 }}"
+                    i18n-alt
+                  />
+                }
+                @if (entry.copy.path) {
+                  <p class="hint wrap-anywhere">
+                    {{ entry.copy.path }} · {{ entry.copy.browser }} · {{ entry.copy.window }} ·
+                    {{ entry.copy.language }}
+                  </p>
+                }
+                @if (entry.copy.log) {
+                  <pre
+                    class="max-h-96 overflow-auto rounded-lg bg-surface-2 p-3 text-xs"
+                    tabindex="0"
+                    role="region"
+                    aria-label="Browser log"
+                    i18n-aria-label
+                    >{{ entry.copy.log }}</pre>
+                }
+              </article>
+            }
+          } @else {
+            <p class="text-sm text-fg-2" i18n>
+              A copy of the reported content is kept with this case. It can be private or
+              distressing. Opening it is recorded.
+            </p>
+            @if (copyIssue()) {
+              <p class="notice notice-danger" role="alert">{{ copyIssue() }}</p>
+            }
+            <button
+              type="button"
+              class="btn btn-secondary btn-sm"
+              [disabled]="loading()"
+              (click)="showCopies(item.id)"
+              i18n
+            >
+              Show what was reported
+            </button>
+          }
+        </section>
+      }
     </div>
     <aside class="card h-fit space-y-4 p-5 text-sm">
       <h2 class="section-title" i18n>Case details</h2>

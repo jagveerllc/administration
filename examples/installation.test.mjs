@@ -21,8 +21,10 @@ async function installation(t) {
   if (!container) return { operator: database, support: database };
   assert.match(container, /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/);
   const port = process.env.INSTALLATION_TEST_PORT ?? '5432';
+  const host = process.env.INSTALLATION_TEST_HOST ?? '127.0.0.1';
   const password = process.env.INSTALLATION_TEST_PASSWORD ?? 'ephemeral';
   assert.match(port, /^\d{1,5}$/);
+  assert.match(host, /^[a-zA-Z0-9.-]+$/);
   assert.ok(!/[;\r\n]/.test(password));
   const suffix = randomBytes(12).toString('hex');
   const db = 'installation_' + suffix;
@@ -31,7 +33,7 @@ async function installation(t) {
   const operatorPassword = randomBytes(24).toString('hex');
   const supportPassword = randomBytes(24).toString('hex');
   const connect = (name, key) =>
-    `Host=127.0.0.1;Port=${port};Database=${db};Username=${name};Password=${key}`;
+    `Host=${host};Port=${port};Database=${db};Username=${name};Password=${key}`;
 
   function sql(input, expectedError = null, catalog = db) {
     const r = spawnSync('docker', ['exec', '-i', container, 'psql', '-XqAtw', '-U', 'postgres',
@@ -52,13 +54,13 @@ async function installation(t) {
     cwd: apiDirectory, timeout: 30000,
     env: { PATH: process.env.PATH, HOME: process.env.HOME, DOTNET_ROOT: process.env.DOTNET_ROOT,
       Administration__Authority: 'https://issuer.example.test', Administration__SourceUrl: 'https://source.example.test/',
-      ConnectionStrings__Administration: connect('postgres', password) }
+      ConnectionStrings__Database: connect('postgres', password) }
   });
   assert.equal(migrated.status, 0, 'Isolated schema migration failed');
   sql(`CREATE ROLE ${operator} LOGIN PASSWORD '${operatorPassword}';
     CREATE ROLE ${support} LOGIN PASSWORD '${supportPassword}';
     REVOKE CONNECT ON DATABASE ${db} FROM PUBLIC;`);
-  const grants = await readFile(new URL('../charts/postgresql/access.sql', import.meta.url), 'utf8');
+  const grants = await readFile(new URL('../deploy/postgresql/access.sql', import.meta.url), 'utf8');
   sql(grants, /with CONNECT/);
   sql(`GRANT CONNECT ON DATABASE ${db} TO ${operator};`);
   sql(grants, /with CONNECT/);
@@ -78,7 +80,7 @@ async function installation(t) {
   sql(grants);
   sql(grants);
   for (const denied of ['SELECT * FROM "Commands"', 'TRUNCATE "Decisions"', 'UPDATE "Cases" SET "Restriction"=true',
-    'UPDATE "Cases" SET "Held"=true', 'DELETE FROM "Entries"', 'SELECT * FROM "__EFMigrationsHistory"']) {
+    'UPDATE "Cases" SET "Held"=true', 'DELETE FROM "Entries"', 'SELECT * FROM "Copies"', 'SELECT * FROM "__EFMigrationsHistory"']) {
     sql(`SET ROLE ${support}; ${denied};`, /permission denied/);
   }
   sql(`SET ROLE ${operator}; DELETE FROM "Commands";`, /permission denied/);
@@ -136,7 +138,7 @@ test('one console manages two boards, applies a change once and retires a board'
     async function run(providers, guest = false) {
       const env = { PATH: process.env.PATH, HOME: process.env.HOME, DOTNET_ROOT: process.env.DOTNET_ROOT,
         ASPNETCORE_ENVIRONMENT: 'Development', ASPNETCORE_URLS: 'http://127.0.0.1:0',
-        ConnectionStrings__Administration: guest ? runtime.support : runtime.operator, Administration__Authority: authority,
+        ConnectionStrings__Database: guest ? runtime.support : runtime.operator, Administration__Authority: authority,
         Administration__SourceUrl: 'https://source.example.org/test' };
       function setting(prefix, value) {
         if (typeof value === 'string') env[prefix] = value;

@@ -10,16 +10,14 @@ python3 -B -m unittest discover -s identity
 python3 -I -B -m unittest discover -s tools/relay
 python3 -I -B -m unittest discover -s tools/inspection
 python3 -I -B -m unittest discover -s tools/privacy
-python3 -I -B -m unittest discover -s charts/tests
+charts/administration/ci/template-assertions.sh
 cd spa/administration
 npm ci
 npm run typecheck
 npm run lint
 npm run format:check
 npm test -- --watch=false
-npm run test:support -- --watch=false
 npm run build
-npm run build:support
 ```
 
 The default API tests use SQLite. For PostgreSQL migration and integration tests set
@@ -53,7 +51,7 @@ These sibling projects are optional and are outside the standalone build.
 
 To develop with a real issuer, follow [identity setup](identity/README.md) and the
 [bulletin walkthrough](examples/README.md). Set `ASPNETCORE_ENVIRONMENT=Development`,
-`ConnectionStrings__Administration` to a local test database and `ADMINISTRATION_CONFIG`
+`ConnectionStrings__Database` to a local test database and `ADMINISTRATION_CONFIG`
 to an absolute path outside the checkout. In one shell run the following.
 
 ```sh

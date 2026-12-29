@@ -18,6 +18,12 @@ public sealed class Registration
     public bool Private(string? origin) => Uri.TryCreate(origin, UriKind.Absolute, out var uri) && uri.UserInfo.Length == 0 &&
         (uri.Scheme == "https" || AllowPrivateHttp && uri.Scheme == "http") && origin == uri.GetLeftPart(UriPartial.Authority);
 
+    public Registration ForMembers() => new()
+    {
+        Authority = Authority, ClientId = ClientId, Audience = Audience, RequiredAcr = RequiredAcr, SourceUrl = SourceUrl,
+        AllowPrivateHttp = AllowPrivateHttp
+    };
+
     public void Validate(bool development)
     {
         static void Check(bool ok, string field)

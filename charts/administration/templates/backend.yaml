@@ -1,0 +1,23 @@
+{{- /* The operators' console with its API and workers, and the internal API for the products' servers. */}}
+{{- $ports := include "administration.internalPort" . | fromYamlArray }}
+{{- include "administration.backend" (dict "root" . "component" "backend" "role" "api" "values" .Values.backend "ports" $ports) }}
+---
+{{ include "administration.service" (dict "root" . "component" "backend" "values" .Values.backend.service) }}
+---
+# What the products' servers call, inside the cluster only: AdministrationSupport:Origin of each names this address.
+{{- $labels := dict "root" . "component" "backend" }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "administration.componentName" (list . "api") }}
+  labels:
+    {{- include "administration.componentLabels" $labels | nindent 4 }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: internal
+      port: 8080
+      targetPort: internal
+      protocol: TCP
+  selector:
+    {{- include "administration.componentSelectorLabels" $labels | nindent 4 }}

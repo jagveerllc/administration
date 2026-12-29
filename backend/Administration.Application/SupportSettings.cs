@@ -24,6 +24,14 @@ public sealed class SupportSettings
     public bool Staff(string subject) => Enabled && !Public && Queues.Any(q => q.Reviewers.Contains(subject));
     public CaseQueue Queue(string instance) => Queues.FirstOrDefault(q => q.Id == instance) ?? throw Rejection.Unavailable();
 
+    // One file can describe both surfaces. The public one keeps no reviewers, keys or addresses of products.
+    public SupportSettings ForMembers() => new()
+    {
+        Enabled = Enabled, Public = true, FallbackEmail = FallbackEmail, Ownership = Ownership, MemberClientId = MemberClientId,
+        MemberAudience = MemberAudience, HistoryOnly = HistoryOnly, Queues = [.. Queues.Select(q => new CaseQueue { Id = q.Id, Name = q.Name })]
+    };
+
+    // Ownership and HistoryOnly are the public surface's. The operators' ignores them.
     public void Validate(Registration registration)
     {
         if (!Enabled && !Public) return;
@@ -53,9 +61,9 @@ public sealed class SupportSettings
             Require(!Public && Protocol.Id(reviewer.InstanceId) && registration.Private(reviewer.Origin) &&
                 RegisterHeaderKey(reviewer.ReviewerKey));
         }
-        if (Ownership is { } owner)
+        if (Public && Ownership is { } owner)
         {
-            Require(Public && MemberClientId != null && Protocol.Id(owner.InstanceId) && registration.Private(owner.Origin) &&
+            Require(MemberClientId != null && Protocol.Id(owner.InstanceId) && registration.Private(owner.Origin) &&
                 RegisterHeaderKey(owner.OwnerKey));
         }
         // Retention waits for successful delivery of every pending notice.
@@ -66,7 +74,7 @@ public sealed class SupportSettings
                 RegisterHeaderKey(DispatchKey));
         }
         var ids = new HashSet<string>();
-        Require(HistoryOnly.Length == 0 || Public && MemberClientId != null && HistoryOnly.All(id => Protocol.Id(id) && ids.Add(id)));
+        Require(!Public || HistoryOnly.Length == 0 || MemberClientId != null && HistoryOnly.All(id => Protocol.Id(id) && ids.Add(id)));
         foreach (var q in Queues)
         {
             Require(Protocol.Id(q.Id) && ids.Add(q.Id) && Protocol.Text(q.Name, 100));
@@ -96,11 +104,11 @@ public sealed class SupportSettings
     }
 }
 
-public sealed record ReviewerOptions(string Origin, string InstanceId, string ReviewerKey);
+public sealed record ReviewerOptions(string Origin, string InstanceId, string ReviewerKey = "");
 
-public sealed record OwnershipOptions(string Origin, string InstanceId, string OwnerKey);
+public sealed record OwnershipOptions(string Origin, string InstanceId, string OwnerKey = "");
 
-public sealed record ProcessorEndpoint(string Processor, string Origin, string Key);
+public sealed record ProcessorEndpoint(string Processor, string Origin, string Key = "");
 
 public sealed class CaseQueue
 {

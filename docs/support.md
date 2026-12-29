@@ -39,11 +39,18 @@ open appeals and an escalation contact. Require recent MFA for actions. For Team
 matching `ProfileSupport:ReviewerKey`. Missing configuration, an unavailable membership service
 or current membership withholds Team cases from that reviewer. Check other conflicts manually.
 
+### When one person runs the installation
+
+`Support.SoleReviewer` lets the only reviewer decide everything: appeals of their own decisions, restorations that they proposed,
+and cases about their own content or Teams. The process refuses to start with it when the queues name more than one reviewer, so
+adding a second person brings the independent review back. The case history still names who decided what. Turn it off as soon as
+someone else can review.
+
 ## Public configuration
 
 Copy [the public example](../examples/support.json) to `secrets/support.json`. Match the private
 queue IDs, names, issuer and source URL. Use an actively monitored mailbox. Leave out providers,
-reviewer lists, dispatch settings, retention and item keys. For optional member history, configure
+reviewer lists, dispatch settings, retention and item keys. The public site ignores them. For optional member history, configure
 the [dedicated client](../identity/README.md#optional-support-sign-in). For Team appeals add
 `Support.Ownership` with an HTTPS `Origin` for Accounts, `InstanceId` and a unique Base64
 `OwnerKey` matching Accounts `ProfileSupport:OwnerKey`. Support queries current owner workspace IDs for the signed-in subject and
@@ -53,14 +60,14 @@ Maintain a monitored contact for missed notices. Test both current and former ow
 
 ```sh
 docker compose --profile support up -d --build
-curl -f http://127.0.0.1:5291/health/ready
+curl -f http://127.0.0.1:5291/health/live
 curl -f http://127.0.0.1:5291/api/support/config
 ```
 
-The private console stays on loopback port 5290. For Helm, set `supportSecret` to a different
-pre-existing Secret with key `registration.json`, including its own database connection. Only route
-the public hostname to the release's `-support` service, port 8080. At the edge permit the site assets,
-root and `/api/support/` only. Set request limits at the edge per client and protect fallback access
+The private console stays on loopback port 5290. For Helm, set `support.enabled` and `support.hostnames`.
+Both sites then read one settings file, and the public site drops everything that is the console's: providers,
+reviewers, item keys, dispatch and retention. It refuses the console's routes. A database login of its own is
+[described with the chart](self-hosting.md#database-and-credentials). Set request limits at the edge per client and protect fallback access
 during floods. Test with scripts off and with the identity service unavailable. Avoid caching and
 logging URLs, case IDs, bodies, bearer tokens, receipt keys or cookies. Keep analytics off Support.
 
@@ -77,7 +84,7 @@ On a private queue, set `ServiceKey` to a unique 32–64 byte Base64-encoded ran
 Keep profile and agent decisions in a dedicated identity queue, separate from product item types.
 Each brand, installation and credential purpose requires a separate key. Never reuse a provider
 signing key. Connect the matching runtime only after validating historical restrictions and rollback.
-Block public and browser access to `/internal/support/v1/`. Service requests send `X-Instance-Key`.
+`/internal/support/v1/` is on the private port 8081 alone. Never publish that port. Service requests send `X-Instance-Key`.
 Bugs use the same private route with a description, subject, version and request ID. A queue can
 take bugs alone with an empty item list. No product submits decisions on public routes.
 
@@ -87,6 +94,19 @@ cannot be proven on every serving path. Freeze writes, reconcile effective restr
 the matching database before resuming. Never clear a cursor on a serving deployment to skip a gap.
 Temporary item hides after three distinct ordinary reports require human review. Profiles and agents
 are exempt. Independent legal restrictions survive another case's successful appeal.
+
+### What was reported
+
+A product can send a copy with a report: the reported text, its address and up to four pictures, or for a bug the page, the browser,
+its log and a screenshot. A product's `AdministrationSupport:SendCopies` turns that off. Reviewers open the copy with **Show what
+was reported**, and each look is in the journal. It is never part of the conversation that a reporter or an owner reads. Pictures
+are PNG, JPEG or WebP, and a copy that breaks the limits is left out while the report still counts. Tell people in your privacy
+policy that reports include a copy and how long you keep it.
+
+### Products in the same cluster
+
+Every private address must use HTTPS. `Administration.AllowPrivateHttp` also accepts `http` for providers, products, Accounts and
+the dispatch address. Use it only inside a cluster whose network policies admit nobody but these services.
 
 ## Response and retention
 
@@ -120,7 +140,7 @@ reviewers while a restriction is in force so that they can evaluate a restoratio
 clear, the latest case closure date still applies. A case past the retention period can be redacted on
 the next pass. Before upgrading, check for already redacted restrictions and escalate each to the
 authorized recovery team. The worker cannot reconstruct earlier evidence. It clears applicant, owner,
-contact, guest access, references and message text. It retains decision identifiers, fingerprints,
+contact, guest access, references and message text, and deletes the copies of what was reported. It retains decision identifiers, fingerprints,
 timestamps and staff accountability. Inventory exports, backups, relay copies and legal holds separately.
 Rehearse deletion and hold restoration before enabling any retention policy.
 

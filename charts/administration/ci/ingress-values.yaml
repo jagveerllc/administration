@@ -1,0 +1,23 @@
+# Both servers behind an Ingress with TLS, with network policies. Nothing is processed until staged is false.
+config:
+  staged: true
+  support:
+    enabled: true
+    fallbackEmail: help@example.org
+    queues: [{ id: north, name: North, reviewers: [one, two] }]
+support:
+  enabled: true
+  hostnames: [support.example.org]
+ingress:
+  enabled: true
+  className: nginx
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: 64k
+  hosts: [admin.example.org]
+  tls:
+    - secretName: administration-tls
+      hosts: [admin.example.org, support.example.org]
+networkPolicy:
+  enabled: true
+  ingressFrom:
+    - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: ingress-nginx } }

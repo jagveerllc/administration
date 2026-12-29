@@ -16,7 +16,7 @@ public sealed class ItemVerification(IHttpClientFactory clients)
         RespectNullableAnnotations = true, RespectRequiredConstructorParameters = true
     };
 
-    public async Task<Fact> Verify(CaseQueue queue, string kind, string itemId, string reviewer, CancellationToken ct)
+    public async Task<Fact> Verify(CaseQueue queue, string kind, string itemId, string reviewer, bool sole, CancellationToken ct)
     {
         if (queue.ItemOrigin == null || queue.ServiceKey == null || !queue.ItemKinds.Contains(kind) ||
             !Guid.TryParseExact(itemId, "D", out var id) || id == Guid.Empty || id.ToString() != itemId)
@@ -25,7 +25,9 @@ public sealed class ItemVerification(IHttpClientFactory clients)
         using var request = new HttpRequestMessage(HttpMethod.Post,
             $"{queue.ItemOrigin}/internal/support/v1/{queue.Id}/verify-item");
         request.Headers.Add("X-Instance-Key", queue.ServiceKey);
-        request.Content = JsonContent.Create(new { kind, itemId, reviewer });
+        // The product refuses a reviewer's own items, unless the installation has nobody else.
+        request.Content = sole ? JsonContent.Create(new { kind, itemId, reviewer, sole })
+            : JsonContent.Create(new { kind, itemId, reviewer });
         try
         {
             using var response = await client.SendAsync(request, ct);
@@ -34,7 +36,7 @@ public sealed class ItemVerification(IHttpClientFactory clients)
                 throw Rejection.Offline();
             var fact = await response.Content.ReadFromJsonAsync<Fact>(Wire, ct);
             if (fact == null || fact.Kind != kind || fact.ItemId != itemId || !Protocol.Text(fact.Version, 128) ||
-                !Protocol.Text(fact.Author, 255) || fact.Author == reviewer || fact.Author == "workspace/")
+                !Protocol.Text(fact.Author, 255) || fact.Author == reviewer && !sole || fact.Author == "workspace/")
                 throw Rejection.BadResponse();
             return fact;
         }

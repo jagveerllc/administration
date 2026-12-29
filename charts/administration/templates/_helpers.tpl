@@ -1,63 +1,79 @@
-{{- define "administration.pod" -}}
-automountServiceAccountToken: false
-securityContext:
-  runAsNonRoot: true
-  runAsUser: 1654
-  runAsGroup: 1654
-  fsGroup: 1654
-  seccompProfile:
-    type: RuntimeDefault
-containers:
-  - name: administration
-    image: {{ required "Set image to your built Administration image" .values.image | quote }}
-    {{- if .migrate }}
-    args: ["migrate"]
-    {{- else }}
-    ports:
-      - name: http
-        containerPort: 8080
-    startupProbe:
-      httpGet: { path: /health/live, port: http }
-      timeoutSeconds: 3
-      periodSeconds: 3
-      failureThreshold: 30
-    readinessProbe:
-      httpGet: { path: /health/ready, port: http }
-      timeoutSeconds: 5
-      periodSeconds: 10
-      failureThreshold: 3
-    livenessProbe:
-      httpGet: { path: /health/live, port: http }
-      timeoutSeconds: 3
-      periodSeconds: 15
-      failureThreshold: 4
-    {{- end }}
-    securityContext:
-      allowPrivilegeEscalation: false
-      readOnlyRootFilesystem: true
-      capabilities:
-        drop: ["ALL"]
-    resources:
-      {{- toYaml .values.resources | nindent 6 }}
-    env:
-      - name: ADMINISTRATION_SURFACE
-        value: {{ if .public }}support{{ else }}operator{{ end }}
-      {{- if and .values.staged (not .migrate) }}
-      - name: ADMINISTRATION_STAGED
-        value: "true"
-      {{- end }}
-      - name: ADMINISTRATION_CONFIG
-        value: /config/registration.json
-    volumeMounts:
-      - { name: registration, mountPath: /config, readOnly: true }
-      - { name: tmp, mountPath: /tmp }
-volumes:
-  - name: registration
-    secret:
-      secretName: {{ .secret | quote }}
-      defaultMode: 0440
-      items:
-        - { key: registration.json, path: registration.json }
-  - name: tmp
-    emptyDir: { sizeLimit: 64Mi }
+{{/* What is this chart's own in the shared templates (_common.tpl says what each is for). */}}
+
+{{/* The Secret's keys depend on the providers and queues: "administration.own.env" has them. */}}
+{{- define "administration.own.secretKeys" }}{{ end }}
+{{- define "administration.own.routes" }}{{ end }}
+
+{{/* Nothing as variables: the lists of these settings are easier to read in the file. */}}
+{{- define "administration.settings.env" }}{{ end }}
+
+{{/* Both surfaces read the same file. The public one takes the queues' names from it, and drops reviewers and addresses. */}}
+{{- define "administration.own.settings" -}}
+Administration: {{- toYaml .Values.config.administration | nindent 2 }}
+Support: {{- toYaml .Values.config.support | nindent 2 }}
+ForwardedHeaders: {{- toYaml .Values.config.forwardedHeaders | nindent 2 }}
+{{- end }}
+
+{{/* Which of the two servers this is, and its own secrets. */}}
+{{- define "administration.own.env" -}}
+{{- $config := .root.Values.config }}
+{{- $support := $config.support }}
+- name: ADMINISTRATION_SURFACE
+  value: {{ eq .role "support" | ternary "support" "operator" }}
+- name: ADMINISTRATION_STAGED
+  value: {{ $config.staged | quote }}
+{{- range include "administration.secrets" (dict "root" .root "role" .role) | fromYamlArray }}
+- name: {{ .setting }}
+  {{- include "administration.secretKeyRef" (dict "name" $.secretName "key" .key "optional" (not .needed)) | nindent 2 }}
+{{- end }}
+{{- end }}
+
+{{/*
+The keys that a surface reads from secrets.existingSecret, a YAML list of { key, setting, needed }.
+Usage: include "administration.secrets" (dict "root" $ "role" "api" or "support")
+*/}}
+{{- define "administration.secrets" -}}
+{{- $config := .root.Values.config }}
+{{- $support := $config.support }}
+{{- if eq .role "support" }}
+{{- if $support.ownership }}
+- { key: support-ownership-key, setting: Support__Ownership__OwnerKey, needed: true }
+{{- end }}
+{{- else }}
+{{- range $i, $provider := $config.administration.providers }}
+- { key: {{ $provider.id }}-signing-key, setting: Administration__Providers__{{ $i }}__SigningKey, needed: true }
+{{- end }}
+{{- if $support.enabled }}
+{{- range $i, $queue := $support.queues }}
+- { key: {{ $queue.id }}-support-key, setting: Support__Queues__{{ $i }}__ServiceKey, needed: {{ not (empty $queue.itemKinds) }} }
+{{- range $j, $receipt := $queue.receipts }}
+- { key: {{ $queue.id }}-{{ $receipt.processor }}-receipt-key, setting: Support__Queues__{{ $i }}__Receipts__{{ $j }}__Key, needed: true }
+{{- end }}
+{{- end }}
+{{- if $support.review }}
+- { key: support-reviewer-key, setting: Support__Review__ReviewerKey, needed: true }
+{{- end }}
+{{- if $support.dispatchUrl }}
+- { key: support-dispatch-key, setting: Support__DispatchKey, needed: true }
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{/* The port for the products' servers and the readiness probe. */}}
+{{- define "administration.internalPort" -}}
+- { name: internal, containerPort: 8081, protocol: TCP }
+{{- end }}
+
+{{/* Each entrance for people: a YAML list of { component, hosts }. */}}
+{{- define "administration.entrances" -}}
+{{- $hosts := .Values.ingress.enabled | ternary .Values.ingress.hosts .Values.httpRoute.hostnames }}
+{{- with $hosts }}
+- component: backend
+  hosts: {{ toJson . }}
+{{- end }}
+{{- if and .Values.support.enabled .Values.support.hostnames }}
+- component: support
+  hosts: {{ toJson .Values.support.hostnames }}
+{{- end }}
 {{- end }}

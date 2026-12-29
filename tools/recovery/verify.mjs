@@ -4,11 +4,11 @@ import { createHash } from 'node:crypto'
 import { lstatSync, readFileSync, writeFileSync } from 'node:fs'
 import { target, targetMatches } from '../legacy-items/schemas.mjs'
 
-const tables = ['Cases', 'Clocks', 'Commands', 'Decisions', 'Duplicates', 'Entries',
+const tables = ['Cases', 'Clocks', 'Commands', 'Copies', 'Decisions', 'Duplicates', 'Entries',
   'Heads', 'Notices', 'Reads', '__EFMigrationsHistory']
 const schema = readFileSync(new URL('schema.sql', import.meta.url), 'utf8')
 // From schema.sql on an empty, fully migrated PostgreSQL 17 database with search_path=pg_catalog.
-const expected = '0e048286575114818ccf252977fb598bb5b04ff3ae077204f470e68979c9092d'
+const expected = 'fc7f165e97ba3e467fbbbd95275deb1629a85da658a6abc2e1a1174d4fcb6b85'
 const digest = data => createHash('sha256').update(data).digest('hex')
 const hash = expression => `encode(sha256(convert_to(${expression},'UTF8')),'hex')`
 const check = condition => { if (!condition) throw Error() }

@@ -21,6 +21,15 @@ interface StaffCase extends Case {
   contact: string | null;
   representative: boolean;
   priority: string;
+  hasCopies?: boolean;
+}
+
+// What the product showed when it was reported. All of it is text from people and pictures.
+interface Copy {
+  at: string;
+  copy: Partial<
+    Record<'url' | 'text' | 'context' | 'path' | 'browser' | 'window' | 'language' | 'log', string>
+  > & { images?: { type: string; data: string }[] | null; screenshot?: string | null };
 }
 
 const actions: CaseAction[] = [
@@ -168,6 +177,8 @@ export class Desk {
       }),
     ];
   });
+  protected readonly copies = signal<Copy[] | null>(null);
+  protected readonly copyIssue = signal('');
   protected readonly canReadCaseHealth = signal(false);
   protected readonly items = signal<StaffCase[]>([]);
   protected readonly active = signal<StaffCase | null>(null);
@@ -216,6 +227,7 @@ export class Desk {
     this.issue.set('');
     this.loading.set(true);
     this.active.set(null);
+    this.copies.set(null);
     if (!append) {
       this.items.set([]);
       this.next.set(null);
@@ -257,6 +269,8 @@ export class Desk {
     this.canReadCaseHealth.set(false);
     this.issue.set('');
     this.active.set(null);
+    this.copies.set(null);
+    this.copyIssue.set('');
     this.loading.set(true);
     try {
       const item = await this.request<StaffCase>('/' + id);
@@ -269,6 +283,30 @@ export class Desk {
     } finally {
       if (epoch === this.epoch) this.loading.set(false);
     }
+  }
+
+  // Only when asked for: a report can be private or hard to look at, and each look is recorded.
+  protected async showCopies(id: string) {
+    if (this.loading()) return;
+    const epoch = this.epoch;
+    this.copyIssue.set('');
+    this.loading.set(true);
+    try {
+      const copies = await this.request<Copy[]>('/' + id + '/copies');
+      if (epoch === this.epoch) this.copies.set(copies);
+    } catch {
+      if (epoch === this.epoch)
+        this.copyIssue.set($localize`Could not load what was reported. Try again.`);
+    } finally {
+      if (epoch === this.epoch) this.loading.set(false);
+    }
+  }
+
+  protected pictures({ copy }: Copy) {
+    return [
+      ...(copy.images ?? []).map((image) => `data:${image.type};base64,${image.data}`),
+      ...(copy.screenshot ? ['data:image/jpeg;base64,' + copy.screenshot] : []),
+    ];
   }
 
   protected readonly send = (id: string, body: CaseChange) => {

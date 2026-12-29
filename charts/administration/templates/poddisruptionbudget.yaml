@@ -1,0 +1,22 @@
+{{- $pdb := .Values.podDisruptionBudget }}
+{{- if $pdb.enabled }}
+{{- range $component := .Values.support.enabled | ternary (list "backend" "support") (list "backend") }}
+{{- $labels := dict "root" $ "component" $component }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "administration.componentName" (list $ $component) }}
+  labels:
+    {{- include "administration.componentLabels" $labels | nindent 4 }}
+spec:
+  {{- if kindIs "invalid" $pdb.minAvailable }}
+  maxUnavailable: {{ $pdb.maxUnavailable }}
+  {{- else }}
+  minAvailable: {{ $pdb.minAvailable }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "administration.componentSelectorLabels" $labels | nindent 6 }}
+{{- end }}
+{{- end }}

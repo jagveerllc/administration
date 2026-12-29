@@ -1,113 +1,895 @@
 {
-  "$schema": "https://json-schema.org/draft-07/schema",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Administration Helm chart values",
   "type": "object",
   "additionalProperties": false,
   "properties": {
-    "image": { "type": "string", "pattern": "^[^\\s]+$" },
-    "registrationSecret": { "$ref": "#/definitions/name" },
-    "migrationSecret": { "$ref": "#/definitions/optionalName" },
-    "supportSecret": { "$ref": "#/definitions/optionalName" },
-    "replicas": { "type": "integer", "minimum": 1 },
-    "resources": { "type": "object" },
-    "hardened": { "type": "boolean" },
-    "staged": { "type": "boolean" },
-    "migrationOnly": { "type": "boolean" },
-    "ingress": {
-      "type": "object", "additionalProperties": false,
+    "global": {
+      "type": "object",
       "properties": {
-        "operator": { "$ref": "#/definitions/route" },
-        "support": { "$ref": "#/definitions/route" },
-        "internal": { "$ref": "#/definitions/route" }
-      },
-      "required": ["operator", "internal", "support"]
+        "imageRegistry": {
+          "pattern": "^( *[a-zA-Z0-9][a-zA-Z0-9.-]*(:[0-9]{1,5})?(/[a-z0-9][a-z0-9._-]*)*/? *)?$",
+          "type": "string",
+          "description": "Required: the registry host that holds the Administration image (no public image yet)."
+        },
+        "imagePullSecrets": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "name"
+                ]
+              }
+            ]
+          }
+        }
+      }
+    },
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "repositoryPrefix": {
+          "type": "string"
+        },
+        "tag": {
+          "type": "string",
+          "description": "Defaults to the chart appVersion."
+        },
+        "pullPolicy": {
+          "type": "string",
+          "enum": [
+            "Always",
+            "IfNotPresent",
+            "Never"
+          ]
+        }
+      }
+    },
+    "nameOverride": {
+      "type": "string"
+    },
+    "fullnameOverride": {
+      "type": "string"
+    },
+    "clusterDomain": {
+      "type": "string",
+      "minLength": 1
+    },
+    "commonLabels": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "serviceAccount": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "create": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^([a-z0-9]([-.a-z0-9]*[a-z0-9])?)?$",
+          "maxLength": 253,
+          "description": "Defaults to the release full name when create is true. Workload identity setups use environment-specific names."
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "podSecurityContext": {
+      "type": "object"
+    },
+    "containerSecurityContext": {
+      "type": "object"
+    },
+    "config": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "environment": {
+          "type": "string",
+          "minLength": 1
+        },
+        "staged": {
+          "type": "boolean"
+        },
+        "administration": {
+          "type": "object",
+          "description": "The Administration section: names it doesn't know stop the server's start.",
+          "required": [
+            "authority",
+            "sourceUrl"
+          ],
+          "properties": {
+            "authority": {
+              "type": "string",
+              "pattern": "^https?://.+",
+              "description": "Required: the issuer of the operators' tokens, as browsers see it."
+            },
+            "sourceUrl": {
+              "type": "string",
+              "pattern": "^https?://.+",
+              "description": "Required: where the source of the running version is."
+            },
+            "providers": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "name",
+                  "origin",
+                  "manifestSha256"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]*$",
+                    "maxLength": 64
+                  },
+                  "signingKey": false
+                }
+              }
+            }
+          }
+        },
+        "support": {
+          "type": "object",
+          "description": "The Support section: names it doesn't know stop the server's start.",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "dispatchKey": false,
+            "review": {
+              "type": "object",
+              "properties": {
+                "reviewerKey": false
+              }
+            },
+            "ownership": {
+              "type": "object",
+              "properties": {
+                "ownerKey": false
+              }
+            },
+            "queues": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]*$",
+                    "maxLength": 64
+                  },
+                  "serviceKey": false,
+                  "receipts": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "processor",
+                        "origin"
+                      ],
+                      "properties": {
+                        "processor": {
+                          "type": "string",
+                          "pattern": "^[a-z][a-z0-9-]*$",
+                          "maxLength": 64
+                        },
+                        "key": false
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "forwardedHeaders": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "knownNetworks": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "forwardLimit": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        "extraAppSettings": {
+          "type": "object"
+        }
+      }
+    },
+    "secrets": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "existingSecret": {
+          "type": "string",
+          "description": "Required: the name of a Secret with the keys that NOTES lists."
+        }
+      }
+    },
+    "database": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "migrate": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "job",
+            "skip"
+          ]
+        },
+        "migrationJob": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "serviceAccount": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "^([a-z0-9]([-.a-z0-9]*[a-z0-9])?)?$",
+                  "maxLength": 253,
+                  "description": "ServiceAccount of the migration Job. Defaults to {fullname}-migrate (serviceAccount.create) or serviceAccount.name."
+                }
+              }
+            },
+            "backoffLimit": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "activeDeadlineSeconds": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "annotations": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "podAnnotations": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "resources": {
+              "type": "object"
+            },
+            "nodeSelector": {
+              "type": "object"
+            },
+            "tolerations": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            },
+            "affinity": {
+              "type": "object"
+            },
+            "initContainers": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "name"
+                ]
+              }
+            },
+            "extraVolumes": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "name"
+                ]
+              }
+            },
+            "extraVolumeMounts": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "mountPath"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "postgresql": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "const": false,
+          "description": "The chart brings no database."
+        }
+      }
+    },
+    "externalDatabase": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "host": {
+          "type": "string"
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "name": {
+          "type": "string"
+        },
+        "username": {
+          "type": "string"
+        },
+        "sslMode": {
+          "type": "string",
+          "enum": [
+            "Disable",
+            "Allow",
+            "Prefer",
+            "Require",
+            "VerifyCA",
+            "VerifyFull"
+          ]
+        },
+        "existingSecret": {
+          "type": "string"
+        },
+        "passwordKey": {
+          "type": "string"
+        },
+        "maxPoolSize": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        }
+      }
+    },
+    "backend": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "image": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "repository": {
+              "type": "string",
+              "description": "Full repository, overriding global.imageRegistry and image.repositoryPrefix."
+            },
+            "digest": {
+              "type": "string",
+              "pattern": "^(sha256:[0-9a-f]{64})?$"
+            },
+            "tag": {
+              "type": "string",
+              "description": "Tag for this component, overriding image.tag."
+            }
+          }
+        },
+        "replicaCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "resources": {
+          "type": "object"
+        },
+        "tmpSizeLimit": {
+          "type": "string",
+          "pattern": "^([1-9][0-9]*(Ki|Mi|Gi|Ti)?)?$"
+        },
+        "podAnnotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "podLabels": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "nodeSelector": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "tolerations": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "affinity": {
+          "type": "object"
+        },
+        "topologySpreadConstraints": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "priorityClassName": {
+          "type": "string"
+        },
+        "shutdownDelaySeconds": {
+          "description": "Seconds a stopping pod keeps serving (a preStop sleep) before SIGTERM, while the load balancer stops sending it requests; 0 turns it off.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 600
+        },
+        "minReadySeconds": {
+          "description": "Seconds a new pod must be ready before it counts as available and an old pod stops.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3600
+        },
+        "terminationGracePeriodSeconds": {
+          "description": "Covers shutdownDelaySeconds and the shutdown after it.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3600
+        },
+        "extraEnv": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name"
+            ]
+          }
+        },
+        "extraVolumes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name"
+            ]
+          }
+        },
+        "extraVolumeMounts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "mountPath"
+            ]
+          }
+        },
+        "extraContainers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name"
+            ]
+          }
+        },
+        "extraEnvFrom": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "initContainers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name"
+            ]
+          }
+        },
+        "startupProbe": {
+          "type": "object",
+          "description": "Kubernetes probe. Set to {} to disable."
+        },
+        "livenessProbe": {
+          "type": "object",
+          "description": "Kubernetes probe. Set to {} to disable."
+        },
+        "readinessProbe": {
+          "type": "object",
+          "description": "Kubernetes probe. Set to {} to disable."
+        },
+        "service": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "type": "string",
+              "enum": [
+                "ClusterIP",
+                "NodePort",
+                "LoadBalancer"
+              ]
+            },
+            "port": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            },
+            "annotations": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "strategy": {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "enum": [
+                "Recreate",
+                "RollingUpdate"
+              ]
+            },
+            "rollingUpdate": {
+              "type": "object"
+            }
+          },
+          "additionalProperties": false
+        }
+      }
+    },
+    "support": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "hostnames": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "replicaCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "resources": {
+          "type": "object"
+        },
+        "tmpSizeLimit": {
+          "type": "string",
+          "pattern": "^([1-9][0-9]*(Ki|Mi|Gi|Ti)?)?$"
+        },
+        "podAnnotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "podLabels": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "nodeSelector": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "tolerations": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "affinity": {
+          "type": "object"
+        },
+        "topologySpreadConstraints": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "priorityClassName": {
+          "type": "string"
+        },
+        "shutdownDelaySeconds": {
+          "description": "Seconds a stopping pod keeps serving (a preStop sleep) before SIGTERM, while the load balancer stops sending it requests; 0 turns it off.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 600
+        },
+        "minReadySeconds": {
+          "description": "Seconds a new pod must be ready before it counts as available and an old pod stops.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3600
+        },
+        "terminationGracePeriodSeconds": {
+          "description": "Covers shutdownDelaySeconds and the shutdown after it.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3600
+        },
+        "extraEnv": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name"
+            ]
+          }
+        },
+        "extraVolumes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name"
+            ]
+          }
+        },
+        "extraVolumeMounts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "mountPath"
+            ]
+          }
+        },
+        "extraContainers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name"
+            ]
+          }
+        },
+        "extraEnvFrom": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "initContainers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name"
+            ]
+          }
+        },
+        "startupProbe": {
+          "type": "object",
+          "description": "Kubernetes probe. Set to {} to disable."
+        },
+        "livenessProbe": {
+          "type": "object",
+          "description": "Kubernetes probe. Set to {} to disable."
+        },
+        "readinessProbe": {
+          "type": "object",
+          "description": "Kubernetes probe. Set to {} to disable."
+        },
+        "service": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "type": "string",
+              "enum": [
+                "ClusterIP",
+                "NodePort",
+                "LoadBalancer"
+              ]
+            },
+            "port": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            },
+            "annotations": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "strategy": {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "enum": [
+                "Recreate",
+                "RollingUpdate"
+              ]
+            },
+            "rollingUpdate": {
+              "type": "object"
+            }
+          },
+          "additionalProperties": false
+        }
+      }
+    },
+    "ingress": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "className": {
+          "type": "string"
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "hosts": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "tls": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    "httpRoute": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "parentRefs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name"
+            ]
+          }
+        },
+        "hostnames": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
     },
     "networkPolicy": {
-      "type": "object", "additionalProperties": false,
+      "type": "object",
+      "additionalProperties": false,
       "properties": {
-        "enabled": { "type": "boolean" },
-        "operatorIngress": { "$ref": "#/definitions/ingressRules" },
-        "supportIngress": { "$ref": "#/definitions/ingressRules" },
-        "probeIngress": { "$ref": "#/definitions/ingressRules" },
-        "dnsEgress": { "$ref": "#/definitions/egressRules" },
-        "databaseEgress": { "$ref": "#/definitions/egressRules" },
-        "operatorEgress": { "$ref": "#/definitions/egressRules" },
-        "supportEgress": { "$ref": "#/definitions/egressRules" }
-      },
-      "required": ["enabled", "operatorIngress", "supportIngress", "probeIngress", "dnsEgress", "databaseEgress", "operatorEgress", "supportEgress"]
-    }
-  },
-  "required": ["image", "registrationSecret", "migrationSecret", "supportSecret", "replicas", "hardened", "migrationOnly", "ingress", "networkPolicy"],
-  "definitions": {
-    "name": {
-      "type": "string", "maxLength": 253,
-      "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?([.][a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$"
-    },
-    "optionalName": { "anyOf": [{ "const": "" }, { "$ref": "#/definitions/name" }] },
-    "route": {
-      "type": "object", "additionalProperties": false,
-      "properties": {
-        "enabled": { "type": "boolean" },
-        "host": { "$ref": "#/definitions/optionalName" },
-        "className": { "$ref": "#/definitions/optionalName" },
-        "tlsSecret": { "$ref": "#/definitions/optionalName" },
-        "assets": {
-          "type": "array", "uniqueItems": true, "maxItems": 256,
+        "enabled": {
+          "type": "boolean"
+        },
+        "ingressFrom": {
+          "type": "array",
           "items": {
-            "type": "string", "maxLength": 255,
-            "pattern": "^/(index[.]html|[a-zA-Z0-9_-]+[.](js|css|svg|ico|png|webmanifest|webp|woff2)|(fonts|media)/([a-zA-Z0-9_-]+/)*[a-zA-Z0-9_-]+([.](woff2|svg|png|webp))?)$"
+            "type": "object"
+          }
+        },
+        "apiIngressFrom": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "allowExternalEgress": {
+          "type": "boolean"
+        },
+        "extraEgress": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "backendEgress": {
+          "type": "array",
+          "items": {
+            "type": "object"
           }
         }
-      },
-      "required": ["enabled", "host", "className", "tlsSecret"]
+      }
     },
-    "selector": {
-      "type": "object", "additionalProperties": false,
+    "podDisruptionBudget": {
+      "type": "object",
+      "additionalProperties": false,
       "properties": {
-        "matchLabels": { "type": "object", "minProperties": 1, "additionalProperties": { "type": "string", "minLength": 1 } }
-      },
-      "required": ["matchLabels"]
-    },
-    "peers": {
-      "type": "array", "minItems": 1,
-      "items": {
-        "type": "object", "additionalProperties": false,
-        "oneOf": [
-          { "required": ["ipBlock"] },
-          { "required": ["namespaceSelector", "podSelector"] }
-        ],
-        "properties": {
-          "namespaceSelector": { "$ref": "#/definitions/selector" },
-          "podSelector": { "$ref": "#/definitions/selector" },
-          "ipBlock": {
-            "type": "object", "additionalProperties": false,
-            "properties": { "cidr": { "type": "string", "pattern": "^[0-9A-Fa-f.:]+/[1-9][0-9]{0,2}$" } },
-            "required": ["cidr"]
-          }
+        "enabled": {
+          "type": "boolean"
+        },
+        "maxUnavailable": {
+          "type": [
+            "integer",
+            "string",
+            "null"
+          ]
+        },
+        "minAvailable": {
+          "type": [
+            "integer",
+            "string",
+            "null"
+          ]
         }
       }
     },
-    "ports": {
-      "type": "array", "minItems": 1,
-      "items": {
-        "type": "object", "additionalProperties": false,
-        "properties": { "protocol": { "enum": ["TCP", "UDP"] }, "port": { "type": "integer", "minimum": 1, "maximum": 65535 } },
-        "required": ["port"]
-      }
-    },
-    "ingressRules": {
+    "extraObjects": {
       "type": "array",
       "items": {
-        "type": "object", "additionalProperties": false,
-        "properties": { "from": { "$ref": "#/definitions/peers" }, "ports": { "$ref": "#/definitions/ports" } },
-        "required": ["from", "ports"]
-      }
-    },
-    "egressRules": {
-      "type": "array",
-      "items": {
-        "type": "object", "additionalProperties": false,
-        "properties": { "to": { "$ref": "#/definitions/peers" }, "ports": { "$ref": "#/definitions/ports" } },
-        "required": ["to", "ports"]
+        "type": [
+          "object",
+          "string"
+        ]
       }
     }
   }

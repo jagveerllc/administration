@@ -1,37 +1,65 @@
-{{- if .Values.networkPolicy.enabled }}
-{{- $p := .Values.networkPolicy }}
-{{- $base := concat $p.dnsEgress $p.databaseEgress }}
-{{- range $surface := list "operator" "support" "migrate" }}
-{{- $job := eq $surface "migrate" }}
-{{- if or $job (and (not $.Values.migrationOnly) (or (eq $surface "operator") $.Values.supportSecret)) }}
-{{- $suffix := ternary "" (printf "-%s" $surface) (eq $surface "operator") }}
+{{- $np := .Values.networkPolicy }}
+{{- if $np.enabled }}
+{{- $pods := dict "matchLabels" (include "administration.selectorLabels" . | fromYaml) "matchExpressions" (list (dict
+  "key" "app.kubernetes.io/component" "operator" "In" "values" (list "backend" "support" "migrate"))) }}
+# What both servers and the migration Job reach. The Job accepts no traffic, and the servers what the policies below open.
+{{ include "administration.networkPolicy.head" (list . "egress") }}
+spec:
+  podSelector:
+    {{- toYaml $pods | nindent 4 }}
+  policyTypes: [Ingress, Egress]
+  egress:
+    {{- include "administration.networkPolicy.dns" . | nindent 4 }}
+    {{- if $np.allowExternalEgress }}
+    - to:
+        {{- include "administration.networkPolicy.anywhere" . | nindent 8 }}
+    {{- end }}
+    {{- with $np.extraEgress }}
+    {{- tpl (toYaml .) $ | nindent 4 }}
+    {{- end }}
+{{- with $np.backendEgress }}
 ---
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: {{ $.Release.Name }}{{ $suffix }}
-  {{- if $job }}
-  annotations:
-    helm.sh/hook: pre-install,pre-upgrade
-    helm.sh/hook-weight: "-10"
-    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
-  {{- end }}
+# The console alone reaches the products.
+{{ include "administration.networkPolicy.head" (list $ "backend-egress") }}
 spec:
   podSelector:
     matchLabels:
-      app.kubernetes.io/name: {{ get (dict "operator" "administration" "support" "support" "migrate" "administration-migrate") $surface }}
-      app.kubernetes.io/instance: {{ $.Release.Name }}
-  policyTypes: [Ingress, Egress]
-  {{- if $job }}
-  ingress: []
+      {{- include "administration.componentSelectorLabels" (dict "root" $ "component" "backend") | nindent 6 }}
+  policyTypes: [Egress]
   egress:
-    {{- toYaml $base | nindent 4 }}
-  {{- else }}
-  ingress:
-    {{- toYaml (concat (get $p (printf "%sIngress" $surface)) $p.probeIngress) | nindent 4 }}
-  egress:
-    {{- toYaml (concat $base (get $p (printf "%sEgress" $surface))) | nindent 4 }}
-  {{- end }}
+    {{- tpl (toYaml .) $ | nindent 4 }}
 {{- end }}
+{{- range $component := .Values.support.enabled | ternary (list "backend" "support") (list "backend") }}
+---
+{{ include "administration.networkPolicy.head" (list $ (printf "%s-ingress" $component)) }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "administration.componentSelectorLabels" (dict "root" $ "component" $component) | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: 8080
+      {{- with $np.ingressFrom }}
+      from:
+        {{- tpl (toYaml .) $ | nindent 8 }}
+      {{- end }}
+{{- end }}
+{{- with $np.apiIngressFrom }}
+---
+# The products' servers.
+{{ include "administration.networkPolicy.head" (list $ "api-ingress") }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "administration.componentSelectorLabels" (dict "root" $ "component" "backend") | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        {{- tpl (toYaml .) $ | nindent 8 }}
+      ports:
+        - protocol: TCP
+          port: 8081
 {{- end }}
 {{- end }}

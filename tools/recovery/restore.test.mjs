@@ -31,14 +31,15 @@ test('dump, restore and reconcile the full operations store with outstanding wor
   } else {
     // The CI service publishes this disposable database on loopback.
     const port = process.env.RECOVERY_TEST_PORT ?? '5432'
+    const host = process.env.RECOVERY_TEST_HOST ?? '127.0.0.1'
     const password = process.env.RECOVERY_TEST_PASSWORD ?? 'ephemeral'
-    assert.ok(/^\d{1,5}$/.test(port) && !/[;\r\n]/.test(password))
+    assert.ok(/^\d{1,5}$/.test(port) && /^[a-zA-Z0-9.-]+$/.test(host) && !/[;\r\n]/.test(password))
     const r = spawnSync('dotnet', ['Administration.Api.dll', 'migrate'], {
       cwd: new URL('../../backend/Administration.Api/bin/Release/net10.0/', import.meta.url),
       env: { PATH: process.env.PATH, HOME: process.env.HOME, DOTNET_ROOT: process.env.DOTNET_ROOT,
         ASPNETCORE_ENVIRONMENT: 'Development', Administration__Authority: 'https://issuer.example.test',
         Administration__SourceUrl: 'https://source.example.test/project',
-        ConnectionStrings__Administration: 'Host=127.0.0.1;Port=' + port + ';Database=' + source + ';Username=postgres;Password=' + password }
+        ConnectionStrings__Database: 'Host=' + host + ';Port=' + port + ';Database=' + source + ';Username=postgres;Password=' + password }
     })
     assert.equal(r.status, 0, 'Migration on isolated test database failed')
   }
@@ -66,6 +67,7 @@ test('dump, restore and reconcile the full operations store with outstanding wor
     INSERT INTO "Duplicates" SELECT gen_random_uuid(),"Id",'fingerprint' FROM "Cases";
     INSERT INTO "Heads" VALUES ('sample',gen_random_uuid(),1,0);
     INSERT INTO "Decisions" SELECT 'sample',1,"Id",'item','one','v1',true,false,now() FROM "Cases";
+    INSERT INTO "Copies" SELECT gen_random_uuid(),"Id",now(),'{"text":"private-test-value"}' FROM "Cases";
     INSERT INTO "Reads" SELECT gen_random_uuid(),now(),'staff','sample','items' FROM generate_series(1,2050);`)
   const pin = check(source, ['capture', file], true)
   assert.match(pin, /^[a-f0-9]{64}$/)
@@ -73,7 +75,7 @@ test('dump, restore and reconcile the full operations store with outstanding wor
   const evidence = readFileSync(file, 'utf8')
   assert.doesNotMatch(evidence, /private-test-value|email@example/)
   const m = JSON.parse(evidence)
-  assert.equal(Object.keys(m.tables).length, 10)
+  assert.equal(Object.keys(m.tables).length, 11)
   assert.equal(m.tables.Reads.count, '2050')
   for (const key of ['holds','openClocks','pendingNotices','pendingCommands','pendingFeeds']) assert.equal(m[key], '1')
   check(source, ['capture', file], false)
@@ -89,6 +91,7 @@ test('dump, restore and reconcile the full operations store with outstanding wor
   check('invalid service', verify, false)
   for (const [change, revert] of [
     ['UPDATE "Entries" SET "Message"=\'replaced\'', 'UPDATE "Entries" SET "Message"=\'private-test-value\''],
+    ['UPDATE "Copies" SET "Content"=\'{}\'', 'UPDATE "Copies" SET "Content"=\'{"text":"private-test-value"}\''],
     ['UPDATE "Heads" SET "Acknowledged"=1', 'UPDATE "Heads" SET "Acknowledged"=0'],
     ['UPDATE "Notices" SET "DeliveredAt"=now()', 'UPDATE "Notices" SET "DeliveredAt"=NULL'],
     ['UPDATE "Cases" SET "Held"=false', 'UPDATE "Cases" SET "Held"=true'],

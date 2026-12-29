@@ -1,0 +1,186 @@
+# CI on Cloud Build: every push to main (trigger ci-<repo>), in parallel lines on one machine:
+#
+#   scripts        shellcheck, yamllint, and no secrets in the repository's history
+#   backend        restore, build, missing-migration check and every test, against PostgreSQL 17
+#   frontend       lint, format, typecheck, unit tests and builds of the console and the Support site
+#   tools          the operator tools in tools/ and identity/
+#   installation   the built server and both sites over HTTP with separate database logins, and a dump, restore and check
+#   chart          helm lint, Kubernetes' schemas and template assertions for every ci/*-values.yaml
+#   images         the image of images.txt, then the compose stack from it (scripts/compose-smoke.sh)
+#
+# A failed check doesn't stop the others; the last step fails the build and names them. Test results go to
+# $_CI_REPORTS/$BUILD_ID/ when the trigger sets _CI_REPORTS. Nothing is pushed: publish.yaml publishes. The cb_ functions
+# are lib.sh's.
+
+substitutions:
+  _REGISTRY: ""
+  _CI_REPORTS: ""
+  _CONNECTION: ""
+  _TEST_COMMIT: ""
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+  substitutionOption: ALLOW_LOOSE
+  machineType: E2_HIGHCPU_8
+  env:
+    - BUILD_ID=$BUILD_ID
+    - PROJECT_ID=$PROJECT_ID
+    - LOCATION=$LOCATION
+    - COMMIT_SHA=$COMMIT_SHA
+    - REGISTRY=$_REGISTRY
+    - CI_REPORTS=$_CI_REPORTS
+    - CONNECTION=$_CONNECTION
+    - REPO_NAME=$REPO_NAME
+    - TEST_COMMIT=$_TEST_COMMIT
+    - DOTNET_NOLOGO=true
+    - DOTNET_CLI_TELEMETRY_OPTOUT=true
+
+timeout: 2700s
+
+steps:
+  # The checks of the source files come before anything writes to the checkout.
+  - id: scripts
+    name: gcr.io/cloud-builders/docker:29@sha256:d495d41c3986504a473c0dc0cc39c01139f62451b2b3112b6ff31fe11ae499d5
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        . cloudbuild/lib.sh
+        cb_begin_ci
+        cb_check lint cb_lint
+        cb_check secrets cb_secrets
+        cb_postgres
+        cb_share_docker_cli
+
+  - id: backend
+    waitFor: [scripts]
+    name: mcr.microsoft.com/dotnet/sdk:10.0@sha256:20ea3ff66cb468380b277c332b64cf816a385e44179a11f43fbd9385de4b0f60
+    entrypoint: bash
+    env:
+      - ADMINISTRATION_TEST_POSTGRES=Host=ci-postgres;Port=5432;Database=administration_test;Username=postgres;Password=postgres
+    args:
+      - -c
+      - |
+        . cloudbuild/lib.sh
+        backend() {
+          cd backend
+          dotnet restore --locked-mode -p:NuGetAudit=true -p:NuGetAuditMode=all -warnaserror:NU1903,NU1904
+          dotnet build --no-restore --configuration Release
+          ./scripts/check-migrations.sh --configuration Release --no-build
+          dotnet test --no-build --configuration Release --logger "console;verbosity=normal" \
+            --logger "trx;LogFilePrefix=backend" --results-directory /workspace/ci-reports/backend
+          cb_no_skips /workspace/ci-reports/backend
+        }
+        cb_check backend backend
+
+  - id: frontend
+    waitFor: [scripts]
+    name: mirror.gcr.io/library/node:22-bookworm@sha256:9e8b1147e80ab337b0f2f41bfac690fea276ca07260da6131096cee403152d63
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        . cloudbuild/lib.sh
+        frontend() {
+          cd spa/administration
+          npm ci --no-audit --no-fund
+          npm audit --omit=dev --audit-level=high
+          npm run lint
+          npm run format:check
+          npm run typecheck
+          npm test -- --watch=false
+          npm run build
+        }
+        cb_check frontend frontend
+        # For the next two steps, whose images have no Node.
+        cp "$(command -v node)" "$${CB_DIR}/bin/node"
+
+  - id: tools
+    waitFor: [frontend]
+    name: mirror.gcr.io/library/python:3.13@sha256:c755b9da2bbf247d2ee0b9ea65436657f28b6e16fe086a8f5a3db99eea1d46de
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        . cloudbuild/lib.sh
+        tools() {
+          for folder in identity tools/relay tools/inspection tools/privacy; do
+            python3 -I -B -m unittest discover -s "$${folder}"
+          done
+          node --test examples/bulletin.test.mjs tools/legacy-items/mapping.test.mjs tools/evidence/evidence.test.mjs
+        }
+        cb_check tools tools
+
+  - id: installation
+    waitFor: [backend, frontend]
+    name: mcr.microsoft.com/dotnet/sdk:10.0@sha256:20ea3ff66cb468380b277c332b64cf816a385e44179a11f43fbd9385de4b0f60
+    entrypoint: bash
+    env:
+      - INSTALLATION_TEST_CONTAINER=ci-postgres
+      - INSTALLATION_TEST_HOST=ci-postgres
+      - INSTALLATION_TEST_PASSWORD=postgres
+      - RECOVERY_TEST_CONTAINER=ci-postgres
+      - RECOVERY_TEST_HOST=ci-postgres
+      - RECOVERY_TEST_PASSWORD=postgres
+      - TEST_STATIC=1
+    args:
+      - -c
+      - |
+        . cloudbuild/lib.sh
+        if cb_failed backend || cb_failed frontend; then cb_log "a build failed: no installation"; exit 0; fi
+        cb_check installation node --test examples/installation.test.mjs tools/recovery/restore.test.mjs
+
+  - id: chart
+    waitFor: [scripts]
+    name: gcr.io/cloud-builders/docker:29@sha256:d495d41c3986504a473c0dc0cc39c01139f62451b2b3112b6ff31fe11ae499d5
+    entrypoint: bash
+    args: ["-c", ". cloudbuild/lib.sh && cb_check chart cb_charts"]
+
+  # Loaded into the build's Docker as the compose file's administration-backend:local.
+  - id: images
+    waitFor: [scripts]
+    name: gcr.io/cloud-builders/docker:29@sha256:d495d41c3986504a473c0dc0cc39c01139f62451b2b3112b6ff31fe11ae499d5
+    entrypoint: bash
+    args: ["-c", ". cloudbuild/lib.sh && cb_check images cb_build_images load"]
+
+  # Both sites from that image on the build VM's 127.0.0.1, with the example files and a key made here.
+  - id: stack
+    waitFor: [images]
+    name: gcr.io/cloud-builders/docker:29@sha256:d495d41c3986504a473c0dc0cc39c01139f62451b2b3112b6ff31fe11ae499d5
+    entrypoint: bash
+    env:
+      - COMPOSE_PROJECT_NAME=administration-ci
+      - COMPOSE_PROFILES=support
+      - COMPOSE_FILE=compose.yaml
+      - POSTGRES_PASSWORD=ci
+    args:
+      - -c
+      - |
+        . cloudbuild/lib.sh
+        if cb_failed images; then cb_log "the image failed to build: no stack"; exit 0; fi
+        stack() {
+          mkdir -p secrets
+          key=$(head -c 32 /dev/urandom | base64 -w0)
+          sed "s|REPLACE_WITH_BASE64_RANDOM_BYTES|$${key}|" examples/registration.json > secrets/registration.json
+          cp examples/support.json secrets/support.json
+          cb_compose_override > "$${CB_DIR}/compose.engine.yaml"
+          export COMPOSE_FILE="$${COMPOSE_FILE}:$${CB_DIR}/compose.engine.yaml"
+          docker compose run --no-deps --volume "$(pwd)/examples:/examples:ro" console inspect north /examples/manifest.json
+          docker compose up --detach --no-build
+          cb_host_run "$${CB_DOCKER_IMAGE}" scripts/compose-smoke.sh
+        }
+        cb_check stack stack
+        if cb_failed stack; then docker compose ps -a; docker compose logs --no-color --tail 300; fi
+        docker compose down --volumes >/dev/null 2>&1 || true
+
+  # Test results, whatever the checks found.
+  - id: reports
+    waitFor: [backend, frontend, tools, installation, chart, stack]
+    name: gcr.io/cloud-builders/docker:29@sha256:d495d41c3986504a473c0dc0cc39c01139f62451b2b3112b6ff31fe11ae499d5
+    entrypoint: bash
+    args: ["-c", ". cloudbuild/lib.sh && cb_upload_reports ci-reports"]
+
+  - id: ci-verified
+    name: gcr.io/cloud-builders/docker:29@sha256:d495d41c3986504a473c0dc0cc39c01139f62451b2b3112b6ff31fe11ae499d5
+    entrypoint: bash
+    args: ["-c", ". cloudbuild/lib.sh && cb_verify_ci lint secrets backend frontend tools installation chart images stack"]

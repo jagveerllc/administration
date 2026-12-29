@@ -6,6 +6,10 @@ keeps a local SQLite receipt per notice. A successful dispatch means the SMTP se
 accepted a message. Check bounces, human acknowledgment, enforcement and any required
 legal notices separately. The relay has no account, case database or public site access.
 
+Accounts can take the relay's place. It accepts the same dispatches at
+`/internal/support/v1/{instance}/notices` and sends the emails with its own provider. Its
+settings are in the Accounts guide. Use one of the two, never both.
+
 ## Run the offline drill
 
 Use Linux, Python 3.11+ with SQLite and OpenSSL. Run this command from the repository root.

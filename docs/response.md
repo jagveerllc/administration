@@ -43,6 +43,7 @@ date. Keep identifying information and case material out of ordinary development
    Preserve evidence only within a documented lawful scope. See [custody procedures](evidence.md).
 4. Apply the narrowest appropriate action. Verify what other users can actually see on each
    serving path. Check for copies where required. A feed acknowledgment alone cannot prove removal.
+   An item that another case has already hidden can't be linked. Decide it in the case that hid it.
 5. Record the rule, facts, rationale, scope, reviewer, decision time and remedy. Send only the
    appropriate party’s explanation and appeal instructions. Confirm receipt separately. A relay
    acknowledgment establishes transport delivery only.

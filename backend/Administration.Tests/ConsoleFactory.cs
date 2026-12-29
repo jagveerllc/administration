@@ -42,6 +42,10 @@ public sealed class ConsoleFactory : WebApplicationFactory<Program>
     public bool Public { get; init; }
     public string Queue { get; init; } = "north";
     public string ItemKind { get; init; } = "notice";
+    // One person reviews everything.
+    public bool Sole { get; init; }
+    // Settings that only one test needs. They come last.
+    public Dictionary<string, string> Settings { get; init; } = [];
     public string MachineKey { get; } = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -93,10 +97,14 @@ public sealed class ConsoleFactory : WebApplicationFactory<Program>
                     builder.UseSetting(prefix + "Processors:1", "mail");
                 }
                 builder.UseSetting(prefix + "Reviewers:0", "reviewer");
-                builder.UseSetting(prefix + "Reviewers:1", "deputy");
-                builder.UseSetting(prefix + "Reviewers:2", "reader");
                 builder.UseSetting(prefix + "Specialists:0", "reviewer");
-                builder.UseSetting(prefix + "Specialists:1", "deputy");
+                if (Sole) builder.UseSetting("Support:SoleReviewer", "true");
+                else
+                {
+                    builder.UseSetting(prefix + "Reviewers:1", "deputy");
+                    builder.UseSetting(prefix + "Reviewers:2", "reader");
+                    builder.UseSetting(prefix + "Specialists:1", "deputy");
+                }
                 builder.UseSetting(prefix + "Custodians:0", "reviewer");
                 builder.UseSetting(prefix + "ServiceKey", MachineKey);
                 builder.UseSetting(prefix + "ItemKinds:0", ItemKind);
@@ -121,6 +129,7 @@ public sealed class ConsoleFactory : WebApplicationFactory<Program>
                 builder.UseSetting(root + "Grants:1:Permissions:0", "bulletins.read");
             }
         }
+        foreach (var (key, value) in Settings) builder.UseSetting(key, value);
         builder.ConfigureServices(services =>
         {
             services.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, options =>

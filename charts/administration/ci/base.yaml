@@ -1,0 +1,11 @@
+# What every install says: where the image is, who signs operators in, the database and the Secret. Each *-values.yaml adds to it.
+global:
+  imageRegistry: registry.example.org
+config:
+  administration:
+    authority: https://login.example.org/realms/example
+    sourceUrl: https://source.example.org/administration
+externalDatabase:
+  host: postgres.example.internal
+secrets:
+  existingSecret: administration-secrets

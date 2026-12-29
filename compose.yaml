@@ -1,6 +1,6 @@
 name: administration
 x-console: &console
-  image: administration:local
+  image: administration-backend:local
   build: .
   read_only: true
   cap_drop: [ALL]
@@ -9,7 +9,7 @@ x-console: &console
   environment: &runtime
     ADMINISTRATION_SURFACE: operator
     ADMINISTRATION_CONFIG: /run/secrets/registration
-    ConnectionStrings__Administration: "Host=database;Database=administration;Username=administration;Password=${POSTGRES_PASSWORD:?Set a random hex password in .env}"
+    ConnectionStrings__Database: "Host=database;Database=administration;Username=administration;Password=${POSTGRES_PASSWORD:?Set a random hex password in .env}"
   secrets: [registration]
 
 services:
@@ -42,7 +42,8 @@ services:
       <<: *runtime
       ADMINISTRATION_STAGED: "${ADMINISTRATION_STAGED:-false}"
     restart: unless-stopped
-    ports: ["127.0.0.1:5290:8080"]
+    # 8081 has the readiness probe and what the products' servers call. Only the private network may reach it.
+    ports: ["127.0.0.1:5290:8080", "127.0.0.1:5292:8081"]
     networks: [operator_storage, private]
     depends_on:
       migrate:

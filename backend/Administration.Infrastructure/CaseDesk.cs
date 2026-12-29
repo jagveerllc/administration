@@ -52,7 +52,7 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
         var queue = settings.Queue(ticket.Instance);
         if (verifier == null || kind == null || id == null || !viewer.Staff ||
             (bind && !CanLink(ticket, viewer, queue))) throw Rejection.Unavailable();
-        var fact = await verifier.Verify(queue, kind, id, viewer.Subject!, ct);
+        var fact = await verifier.Verify(queue, kind, id, viewer.Subject!, settings.SoleReviewer, ct);
         if (fact.Author == ticket.Applicant || fact.Author.StartsWith("workspace/", StringComparison.Ordinal) &&
             (!await Independent(viewer, fact.Author, ct) ||
              ticket.Applicant != null && !await ownership.Independent(ticket.Applicant, fact.Author["workspace/".Length..], ct)))
