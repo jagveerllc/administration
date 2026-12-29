@@ -9,6 +9,7 @@ node --test examples/bulletin.test.mjs
 python3 -B -m unittest discover -s identity
 python3 -I -B -m unittest discover -s tools/relay
 python3 -I -B -m unittest discover -s tools/inspection
+python3 -I -B -m unittest discover -s tools/privacy
 cd spa/administrator
 npm ci
 npm run typecheck

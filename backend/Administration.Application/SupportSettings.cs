@@ -73,6 +73,14 @@ public sealed class SupportSettings
                 q.Processors.Distinct().Count() == q.Processors.Length && (!Public || q.Processors.Length == 0));
             Require(Public || q.Reviewers.Length > 0 && q.Reviewers.All(v => Protocol.Text(v, 255)) &&
                 q.Custodians.Concat(q.Specialists).All(q.Reviewers.Contains));
+            Require(!q.PollReceipts || q.Receipts.Length > 0);
+            Require(q.Receipts.Length <= 13 && q.Receipts.Select(r => r.Processor).Distinct().Count() == q.Receipts.Length);
+            foreach (var endpoint in q.Receipts)
+                Require(!Public && q.Specialists.Length > 0 && RegisterHeaderKey(endpoint.Key) &&
+                    (endpoint.Processor == "account-deletion" ? !q.Processors.Contains(endpoint.Processor) :
+                        q.Processors.Contains(endpoint.Processor)) &&
+                    Uri.TryCreate(endpoint.Origin, UriKind.Absolute, out var target) && target.UserInfo.Length == 0 &&
+                    target.Scheme == "https" && target.GetLeftPart(UriPartial.Authority) == endpoint.Origin);
             if (q.ItemOrigin != null)
                 Require(!Public && q.ServiceKey != null && q.ItemKinds.Length > 0 &&
                     q.ItemKinds.All(k => k is not ("profile" or "agent")) &&
@@ -94,11 +102,15 @@ public sealed record ReviewerOptions(string Origin, string InstanceId, string Re
 
 public sealed record OwnershipOptions(string Origin, string InstanceId, string OwnerKey);
 
+public sealed record ProcessorEndpoint(string Processor, string Origin, string Key);
+
 public sealed class CaseQueue
 {
     public string Id { get; init; } = "";
     public string Name { get; init; } = "";
     public string[] Reviewers { get; init; } = [];
+    public bool PollReceipts { get; init; }
+    public ProcessorEndpoint[] Receipts { get; init; } = [];
     public string[] Processors { get; init; } = [];
     public string[] Custodians { get; init; } = [];
     public string[] Specialists { get; init; } = [];

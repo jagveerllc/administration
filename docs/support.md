@@ -196,3 +196,44 @@ content. A different specialist who did not make the restriction must check the 
 the lift action after that date. A hold or intervening appeal invalidates the proposal. Close the stale
 task with an explanation and reassess before proposing again. Other independent grounds continue
 to apply. Confirm the product has consumed the decision before telling the owner it is visible.
+
+### Checking processor receipts
+
+The default manual checks remain available for processors without a receipt source. To require
+source confirmation, put a `Receipts` array alongside `Processors` in a **private** queue entry.
+Use independent strong keys from the secret store and configure only verified HTTPS origins.
+Keep every route off public ingress. The following fragment illustrates connections for a
+queue with ID `accounts`. The operator must still check backups manually.
+
+```json
+{
+  "Processors": ["archive", "backups"],
+  "Receipts": [
+    {"Processor":"archive","Origin":"https://receipts.internal.example.org","Key":"<gateway-key>"},
+    {"Processor":"account-deletion","Origin":"https://accounts.internal.example.org","Key":"<deletion-receipt-key>"}
+  ],
+  "PollReceipts": false
+}
+```
+
+1. Verify the request and the authority to act. The signed-in account holder can request their own
+   account deletion. In that case select **Verify account deletion request**. This adds an Accounts
+   evidence requirement. It never deletes an account. Other requests use **Record verification**.
+   Keep guest and representative requests under manual review. Do not add `account-deletion` to
+   `Processors` when using its special endpoint.
+2. Use the [private processor gateway](privacy-bridge.md) to register the external reference with
+   the original verification revision visible to staff. Third-party queries contain only the case
+   ID and that revision. Only the dedicated Accounts endpoint receives the authenticated applicant
+   subject and original receipt time. Its queue ID matches `ProfileSupport:InstanceId` and its key
+   matches `ProfileSupport:DeletionReceiptKey`. Accounts must confirm both the local deletion and
+   issuer cleanup after intake. Other copies still have their own obligations.
+3. Use **Check … receipt** to read the status. `PollReceipts: true` allows the private worker to
+   repeat these read-only checks every five minutes. A pending result keeps the step open. A
+   failed or unavailable poll alerts staff. A fulfilled result records an opaque reference in
+   private history. Changes to the processor or origin cannot silently replace a source pinned
+   at verification. Restore the registered route to finish any pending cases. Key rotation can
+   keep the same route.
+4. A hold pauses receipt checks. Coordinate preservation separately with each system immediately.
+   A hold in Support cannot stop another service or recall a request already in flight. Inspect
+   receipts and manual steps before closing. A completed preparation does not prove delivery to
+   the requester. Record final delivery, legal exceptions and remaining retention separately.

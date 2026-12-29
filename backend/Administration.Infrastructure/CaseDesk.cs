@@ -11,7 +11,7 @@ namespace Administration.Infrastructure;
 public sealed record CasePage(CaseView[] Items, string? NextCursor, bool CanReadCaseHealth);
 public sealed record Viewer(string? Subject, string? Key, bool Staff = false);
 
-public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProvider clock, IJournal audit, TeamOwnership ownership, ItemVerification? verifier = null)
+public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProvider clock, IJournal audit, TeamOwnership ownership, ItemVerification? verifier = null, ProcessorReceipts? receipts = null)
 {
     private DateTime Now => clock.GetUtcNow().UtcDateTime;
     private IQueryable<SupportCase> Loaded => db.Cases.Include(c => c.History).Include(c => c.Clocks).AsSplitQuery();
@@ -33,6 +33,8 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
             VerifiableKinds = link ? queue.ItemKinds : null,
             Duties = c.Pending().Select(k => new DutyView(k.Category[5..], k.DueAt)).ToArray(),
             Actions = (link ? view.Actions.Append("link-item") : view.Actions)
+                .Concat(view.Actions.Contains("verify") && ProcessorReceipts.CanVerifyErasure(c, queue)
+                    ? new[] { "verify-erasure" } : [])
                 .Concat(queue.Specialists.Contains(v.Subject) ? CaseDuties.Steps(c, v.Subject!, Now) : []).ToArray()
         };
     }
@@ -243,7 +245,23 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
         var now = Now;
         var linked = ticket.History.Any(e => e.Action == "link-item");
         var duty = CaseDuties.Handles(request.Action);
-        if (duty)
+        ProcessorReceipts.Result? proof = null;
+        if (request.Action.StartsWith("check/", StringComparison.Ordinal))
+        {
+            if (!viewer.Staff || receipts == null || !settings.Queue(ticket.Instance).Specialists.Contains(viewer.Subject) ||
+                !ticket.Allowed(viewer.Subject, true, false, now).Contains(request.Action)) throw Rejection.Unavailable();
+            if (ticket.Revision != request.Revision) throw SupportCase.Stale();
+            proof = await receipts.Read(settings.Queue(ticket.Instance), ticket, request.Action[6..], ct);
+            ticket.Act(proof.Status == "failed" ? request with { Action = "failed/" + request.Action[6..] } : request,
+                viewer.Subject, true, false, now, false);
+        }
+        else if (request.Action == "verify-erasure")
+        {
+            if (!viewer.Staff || !ProcessorReceipts.CanVerifyErasure(ticket, settings.Queue(ticket.Instance)))
+                throw Rejection.Unavailable();
+            ticket.Act(request with { Action = "verify" }, viewer.Subject, true, false, now, false);
+        }
+        else if (duty)
         {
             if (!viewer.Staff || !settings.Queue(ticket.Instance).Specialists.Contains(viewer.Subject))
                 throw Rejection.Unavailable();
@@ -296,7 +314,7 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
         }
         var audience = request.Action switch
         {
-            _ when duty && !decision => "internal",
+            _ when duty && !decision || proof != null || request.Action == "verify-erasure" => "internal",
             "link-item" or "note" or "hold" or "release" or "assign" or "escalate" or "verify" => "internal",
             _ when request.Action.StartsWith("confirm/", StringComparison.Ordinal) ||
                 request.Action.StartsWith("failed/", StringComparison.Ordinal) => "internal",
@@ -311,11 +329,23 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
         if (action == "link-item")
             message = $"Verified {ticket.ItemKind}/{ticket.ItemId}, version {ticket.ItemVersion}. " + message;
         if (action == "correct-contact") message = "Contact address updated.";
-        if (action == "verify" && settings.Queue(ticket.Instance).Processors is { Length: > 0 } processors)
+        if (action is "verify" or "verify-erasure")
         {
-            action += "/" + string.Join("/", processors);
-            message = "Processor review required (" + string.Join(", ", processors) + "). " + message;
-            Notify(ticket, "processor-review");
+            var queue = settings.Queue(ticket.Instance);
+            var processors = action == "verify-erasure" ? queue.Processors.Append(ProcessorReceipts.Account).ToArray() : queue.Processors;
+            if (processors.Length > 0)
+            {
+                action = "verify/" + string.Join("/", processors.Select(id => ProcessorReceipts.Token(queue, id)));
+                message = "Processor review required (" + string.Join(", ", processors) + "). " + message;
+                Notify(ticket, "processor-review");
+            }
+        }
+        if (proof != null)
+        {
+            var verb = proof.Status == "fulfilled" ? "confirm" : proof.Status;
+            action = verb + "/" + request.Action[6..];
+            message = $"Source {proof.Status} for {request.Action[6..]} at verification {proof.VerificationRevision}. " +
+                (proof.Receipt != null ? $"Receipt {proof.Receipt}. " : "") + message;
         }
         if (action.StartsWith("confirm/", StringComparison.Ordinal) || action.StartsWith("failed/", StringComparison.Ordinal))
             message = action + " — " + message;

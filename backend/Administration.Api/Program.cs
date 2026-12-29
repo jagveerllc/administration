@@ -41,6 +41,18 @@ builder.Services.AddHttpClient("support-ownership", http =>
     new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, UseProxy = false });
 if (support.Enabled && !support.Public)
 {
+    builder.Services.AddSingleton<ProcessorReceipts>();
+    if (support.Queues.Any(q => q.PollReceipts))
+    {
+        builder.Services.AddSingleton<ReceiptReconciliation>();
+        builder.Services.AddHostedService<ReceiptWorker>();
+    }
+    builder.Services.AddHttpClient("support-receipts", http =>
+    {
+        http.Timeout = TimeSpan.FromSeconds(5);
+        http.MaxResponseContentBufferSize = 2048;
+    }).RemoveAllLoggers().ConfigurePrimaryHttpMessageHandler(() =>
+        new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, UseProxy = false });
     builder.Services.AddSingleton<ItemVerification>();
     builder.Services.AddHttpClient("support-items", http =>
     {

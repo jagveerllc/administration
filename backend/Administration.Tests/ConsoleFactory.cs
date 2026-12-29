@@ -29,6 +29,10 @@ public sealed class ConsoleFactory : WebApplicationFactory<Program>
     internal readonly BulletinProvider Provider = new();
 
     public HttpMessageHandler? Membership { get; init; }
+    public bool PollReceipts { get; init; }
+    public HttpMessageHandler? Receipts { get; init; }
+    public string[] ReceiptKeys { get; } = [Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
+        Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))];
     public HttpMessageHandler? Items { get; init; }
     public bool RequireProcessors { get; init; }
     public bool UseCases { get; init; }
@@ -60,6 +64,18 @@ public sealed class ConsoleFactory : WebApplicationFactory<Program>
                     builder.UseSetting("Support:Review:InstanceId", "directory");
                     builder.UseSetting("Support:Review:Origin", "https://membership.example.org");
                     builder.UseSetting("Support:Review:ReviewerKey", Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)));
+                }
+                if (Receipts != null)
+                {
+                    builder.UseSetting(prefix + "PollReceipts", PollReceipts.ToString());
+                    builder.UseSetting(prefix + "Processors:0", "mail");
+                    for (int i = 0; i < 2; i++)
+                    {
+                        var route = prefix + "Receipts:" + i + ":";
+                        builder.UseSetting(route + "Processor", i == 0 ? "mail" : "account-deletion");
+                        builder.UseSetting(route + "Origin", i == 0 ? "https://vendor.example.test" : "https://accounts.example.test");
+                        builder.UseSetting(route + "Key", ReceiptKeys[i]);
+                    }
                 }
                 if (RequireProcessors)
                 {
@@ -103,6 +119,8 @@ public sealed class ConsoleFactory : WebApplicationFactory<Program>
                 metadata.SigningKeys.Add(new RsaSecurityKey(_rsa) { KeyId = "idp-test" });
                 options.ConfigurationManager = new StaticConfigurationManager<OpenIdConnectConfiguration>(metadata);
             });
+            if (Receipts != null)
+                services.AddHttpClient("support-receipts").ConfigurePrimaryHttpMessageHandler(() => Receipts);
             if (Items != null)
                 services.AddHttpClient("support-items").ConfigurePrimaryHttpMessageHandler(() => Items);
             if (Membership != null)

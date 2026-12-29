@@ -94,12 +94,12 @@ public sealed class SupportCase
 
     // The reviewer records the full applicable processor set at verification. A subsequent
     // configuration change must never silently remove an outstanding obligation.
-    private IEnumerable<string> Outstanding()
+    public IEnumerable<string> Outstanding()
     {
         var verification = History.SingleOrDefault(e => e.Staff && e.Action.StartsWith("verify/", StringComparison.Ordinal));
         if (verification == null) return [];
         return verification.Action.Split('/').Skip(1).Where(processor =>
-            !History.Any(e => e.Staff && e.Action == "confirm/" + processor && e.Revision > verification.Revision));
+            !History.Any(e => e.Staff && e.Action == "confirm/" + processor.Split(':')[0] && e.Revision > verification.Revision));
     }
 
     public string[] Allowed(string? subject, bool staff, bool custody, DateTime now, bool owner = false)
@@ -137,12 +137,24 @@ public sealed class SupportCase
             else if (outstanding.Length == 0) actions.Add("resolve");
             foreach (var processor in outstanding)
             {
-                actions.Add("confirm/" + processor);
-                actions.Add("failed/" + processor);
+                var id = processor.Split(':')[0];
+                if (!processor.Contains(':')) actions.Add("confirm/" + id);
+                else if (!Held) actions.Add("check/" + id);
+                actions.Add("failed/" + id);
             }
             if (ItemId == null && outstanding.Length == 0) actions.Add("dismiss");
         }
         return actions.ToArray();
+    }
+
+    public void Escalate(DateTime now)
+    {
+        if (Status != "appealed") Status = "escalated";
+        Priority = "urgent";
+        // Preserve the urgent triage deadline if another task is added or completed.
+        var triage = Clocks.Where(k => !k.IsDuty() && k.ClosedAt == null).MinBy(k => k.DueAt);
+        if (triage != null && triage.DueAt > now) triage.DueAt = now;
+        DueAt = DueAt < now ? DueAt : now;
     }
 
     public void Act(CaseAction request, string? subject, bool staff, bool custody, DateTime now, bool owner)
@@ -174,12 +186,7 @@ public sealed class SupportCase
             case "verify": Verified = true; break;
             case string action when action.StartsWith("failed/", StringComparison.Ordinal):
             case "escalate":
-                if (Status != "appealed") Status = "escalated";
-                Priority = "urgent";
-                // Preserve the urgent triage deadline if another task is added or completed.
-                var triage = Clocks.Where(k => !k.IsDuty() && k.ClosedAt == null).MinBy(k => k.DueAt);
-                if (triage != null && triage.DueAt > now) triage.DueAt = now;
-                DueAt = DueAt < now ? DueAt : now;
+                Escalate(now);
                 break;
             case "appeal":
                 Status = "appealed";

@@ -50,6 +50,11 @@ const actions: CaseAction[] = [
     hint: $localize`The applicant will see this message. Exclude private details about other people.`,
   },
   {
+    id: 'verify-erasure',
+    name: $localize`Verify account deletion request`,
+    hint: $localize`For signed-in applicants requesting deletion of their own account. Require proof from Accounts and all configured processors. This does not delete an account.`,
+  },
+  {
     id: 'verify',
     name: $localize`Record verification`,
     hint: $localize`Explain which checks you completed. Do not include identity documents or credentials.`,
@@ -131,6 +136,16 @@ export class Desk {
               id,
               name: $localize`Close ${duty} task`,
               hint: $localize`Record the outcome and evidence reference. Closing a task leaves any restriction in place.`,
+            },
+          ];
+        }
+        if (id.startsWith('check/')) {
+          const processor = id.slice(6);
+          return [
+            {
+              id,
+              name: $localize`Check ${processor} receipt`,
+              hint: $localize`Read the status from the registered service. Pending and failed steps stay open. Record why you are checking, without personal data.`,
             },
           ];
         }
