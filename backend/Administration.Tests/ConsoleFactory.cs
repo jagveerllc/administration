@@ -33,6 +33,7 @@ public sealed class ConsoleFactory : WebApplicationFactory<Program>
     public bool UseCases { get; init; }
     public bool Public { get; init; }
     public string Queue { get; init; } = "north";
+    public string ItemKind { get; init; } = "notice";
     public string MachineKey { get; } = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -71,7 +72,7 @@ public sealed class ConsoleFactory : WebApplicationFactory<Program>
                 builder.UseSetting(prefix + "Specialists:1", "deputy");
                 builder.UseSetting(prefix + "Custodians:0", "reviewer");
                 builder.UseSetting(prefix + "ServiceKey", MachineKey);
-                builder.UseSetting(prefix + "ItemKinds:0", "notice");
+                builder.UseSetting(prefix + "ItemKinds:0", ItemKind);
                 builder.UseSetting(prefix + "ItemKinds:1", "profile");
             }
         }

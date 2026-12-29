@@ -155,3 +155,11 @@ The journal retains the original decisions. A final authorized restore still tak
 own position. Isolate all consumers, shared databases and serving paths from public traffic during
 a rebuild. Reconcile the entire feed, compare effective decisions to independently observed exposure
 and check removals before reopening traffic. Never use an intermediate page as a complete snapshot.
+
+## Repeat reports
+
+An ordinary report counts once per reporter and item version. A new unsafe, illegal or malware
+category from the same person on an open ordinary case records the additional details, shortens
+the triage target to at most 15 minutes and sends another urgent alert. Repeating that category
+does not page staff or add another vote. Send further details through the existing ticket.
+Copyright notices remain independent. A new report cannot modify an owner's pending appeal.

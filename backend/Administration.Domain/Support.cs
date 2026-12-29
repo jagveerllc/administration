@@ -64,6 +64,15 @@ public sealed class SupportCase
         DueAt = Clocks.Min(c => c.DueAt);
     }
 
+    public void UrgentReport(DateTime now)
+    {
+        Priority = "urgent";
+        var target = now.AddMinutes(15);
+        foreach (var clock in Clocks.Where(k => k.Category == "report" && k.ClosedAt == null && k.DueAt > target))
+            clock.DueAt = target;
+        if (DueAt == null || DueAt > target) DueAt = target;
+    }
+
     // The reviewer records the full applicable processor set at verification. A subsequent
     // configuration change must never silently remove an outstanding obligation.
     private IEnumerable<string> Outstanding()
@@ -188,7 +197,7 @@ public sealed class CaseClock
 {
     public Guid Id { get; init; } = Guid.NewGuid();
     public required string Category { get; init; }
-    public required DateTime DueAt { get; init; }
+    public required DateTime DueAt { get; set; }
     public DateTime? ClosedAt { get; set; }
     public DateTime? AlertedAt { get; set; }
     public int PolicyVersion { get; init; } = 1;

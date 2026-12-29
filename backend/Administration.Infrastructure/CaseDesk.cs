@@ -275,14 +275,29 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
         await Lock("reporter/" + input.Reporter, ct);
         await Lock("decisions/" + queue.Id, ct);
         var now = Now;
+        var urgent = input.Category is "unsafe" or "illegal" or "malware";
+        var details = input.Category + " " + input.Reason + "\n" + input.Summary;
         var same = db.Cases.Where(c => c.Instance == queue.Id && c.ItemKind == input.Kind &&
             c.ItemId == input.ItemId && c.ItemVersion == input.Version);
         if (input.Category != "copyright")
         {
-            var duplicate = await same.FirstOrDefaultAsync(c => c.Applicant == input.Reporter && c.Status != "closed" && c.Kind == "report", ct);
+            var duplicate = await same.Include(c => c.Clocks).Include(c => c.History).AsSplitQuery()
+                .FirstOrDefaultAsync(c => c.Applicant == input.Reporter && c.Status != "closed" && !c.Appealed &&
+                    c.Kind == "report" && c.Owner == input.Author, ct);
             if (duplicate != null)
             {
-                db.Duplicates.Add(new DuplicateReport { RequestId = input.RequestId, CaseId = duplicate.Id, Fingerprint = fingerprint });
+                // One vote per reporter, but each new urgent category deserves a fresh alert.
+                // Bound escalation to one per category even when the client changes request IDs.
+                if (urgent && !duplicate.History.Any(e => !e.Staff && e.Action is "report" or "urgent-report" &&
+                    e.Message.StartsWith(input.Category + " ", StringComparison.Ordinal)))
+                {
+                    duplicate.Revision++;
+                    duplicate.UrgentReport(now);
+                    Record(duplicate, input.RequestId, fingerprint, input.Reporter, false, "urgent-report", "applicant", details, now);
+                    Notify(duplicate, "urgent");
+                }
+                else
+                    db.Duplicates.Add(new DuplicateReport { RequestId = input.RequestId, CaseId = duplicate.Id, Fingerprint = fingerprint });
                 await Save(ct);
                 await transaction.CommitAsync(ct);
                 return duplicate.Id;
@@ -299,9 +314,8 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
             Reference = input.Kind + "/" + input.ItemId, ReceivedAt = now
         };
         ticket.Route([ticket.Kind], now);
-        if (input.Category is "unsafe" or "illegal" or "malware") ticket.Priority = "urgent";
-        Record(ticket, input.RequestId, fingerprint, input.Reporter, false, "report", "applicant",
-            input.Category + " " + input.Reason + "\n" + input.Summary, now);
+        if (urgent) ticket.UrgentReport(now);
+        Record(ticket, input.RequestId, fingerprint, input.Reporter, false, "report", "applicant", details, now);
         db.Cases.Add(ticket);
         if (ticket.Kind == "report" && input.Kind is not ("profile" or "agent") &&
             await same.Where(c => c.Status != "closed" && c.Kind == "report").Select(c => c.Applicant).Distinct().CountAsync(ct) >= 2 &&

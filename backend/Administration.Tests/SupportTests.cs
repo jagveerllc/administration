@@ -236,4 +236,44 @@ public sealed class SupportTests
         var legal = item with { RequestId = Guid.NewGuid(), Category = "copyright" };
         Assert.Equal(HttpStatusCode.OK, (await machine.PostAsJsonAsync(path, legal)).StatusCode);
     }
+
+    [Fact]
+    public async Task Urgent_followups_shorten_triage_and_realert_without_extra_votes_or_overwriting_appeals()
+    {
+        var queue = "urgent-" + Guid.NewGuid().ToString("N");
+        await using var app = new ConsoleFactory { UseCases = true, Queue = queue };
+        var machine = app.Connect(null);
+        machine.DefaultRequestHeaders.Add("X-Instance-Key", app.MachineKey);
+        var path = "/internal/support/v1/" + queue + "/reports";
+        var report = new ProductNotice(Guid.NewGuid(), queue, "spam", "Initial report", "notice", "42", "v1", "author", true, null);
+        async Task<Guid> File(ProductNotice input)
+        {
+            using var response = await machine.PostAsJsonAsync(path, input);
+            response.EnsureSuccessStatusCode();
+            return (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        }
+
+        var id = await File(report);
+        var escalation = report with { RequestId = Guid.NewGuid(), Category = "unsafe", Reason = "New details" };
+        Assert.Equal(id, await File(escalation));
+        Assert.Equal(id, await File(escalation));
+        Assert.Equal(id, await File(escalation with { RequestId = Guid.NewGuid() }));
+        await using var db = app.Database();
+        var ticket = await db.Cases.Include(c => c.Clocks).Include(c => c.History).SingleAsync(c => c.Id == id);
+        Assert.Equal("urgent", ticket.Priority);
+        Assert.Equal(2, ticket.Revision);
+        Assert.Contains(ticket.History, e => e.Message.Contains("New details"));
+        Assert.Equal(ticket.DueAt, Assert.Single(ticket.Clocks).DueAt);
+        Assert.True(ticket.DueAt <= DateTime.UtcNow.AddMinutes(15));
+        Assert.Equal(1, await db.Notices.CountAsync(n => n.CaseId == id && n.Topic == "urgent"));
+        Assert.Equal(id, await File(escalation with { RequestId = Guid.NewGuid(), Category = "illegal" }));
+        await db.Entry(ticket).ReloadAsync();
+        Assert.Equal(3, ticket.Revision);
+        Assert.Equal(2, await db.Notices.CountAsync(n => n.CaseId == id && n.Topic == "urgent"));
+        Assert.False(await db.Decisions.AnyAsync(d => d.Instance == queue));
+        ticket.Appealed = true;
+        ticket.Status = "appealed";
+        await db.SaveChangesAsync();
+        Assert.NotEqual(id, await File(escalation with { RequestId = Guid.NewGuid(), Category = "malware" }));
+    }
 }
