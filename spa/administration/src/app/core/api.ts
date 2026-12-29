@@ -1,7 +1,7 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
-import { privateRequest, Session } from './session';
+import { Session, privateRequest } from '../../../shared/session';
 
 export interface Instance {
   id: string;
@@ -14,8 +14,11 @@ export interface Field {
   maxLength: number;
   required: boolean;
 }
+/** What an action does, for its place on the page. */
+export type ActionKind = 'create' | 'approve' | 'reject' | 'remove';
 export interface Action {
   fields?: Field[] | null;
+  kind?: ActionKind | null;
   id: string;
   label: string;
   description: string;
@@ -25,6 +28,10 @@ export interface Resource {
   id: string;
   label: string;
   description: string;
+  /** The heading it stands under in the service's navigation. */
+  group?: string | null;
+  /** The tabs its records are sorted into. */
+  views?: { id: string; label: string }[] | null;
   columns: { key: string; label: string }[];
   actions: Action[];
 }
@@ -100,12 +107,20 @@ function fieldsOk(fields: Field[] | undefined | null): boolean {
   );
 }
 
+const kinds: unknown[] = [null, undefined, 'create', 'approve', 'reject', 'remove'];
+
 function validResource(resource: Resource): boolean {
-  const { columns, actions } = resource;
+  const { columns, actions, views, group } = resource;
   return (
     identifier(resource.id) &&
     text(resource.label) &&
     typeof resource.description === 'string' &&
+    (group == null || text(group)) &&
+    (views == null ||
+      (unique(views, (v) => v.id) &&
+        views.length > 1 &&
+        views.length <= 6 &&
+        views.every((v) => identifier(v.id) && text(v.label)))) &&
     unique(columns, (c) => c.key) &&
     columns.length > 0 &&
     columns.length <= 12 &&
@@ -115,6 +130,7 @@ function validResource(resource: Resource): boolean {
       (a) =>
         identifier(a.id) &&
         fieldsOk(a.fields) &&
+        kinds.includes(a.kind) &&
         a.id !== 'read' &&
         text(a.label) &&
         typeof a.description === 'string' &&
@@ -155,11 +171,18 @@ export class OperatorApi {
     return manifest;
   }
 
-  async page(instance: string, resource: string, query: string, cursor?: string) {
+  async page(
+    instance: string,
+    resource: string,
+    { query = '', view, cursor }: { query?: string; view?: string; cursor?: string }
+  ) {
     const params: Record<string, string> = {};
     if (query.trim()) params['q'] = query.trim();
+    if (view) params['view'] = view;
     if (cursor) params['cursor'] = cursor;
-    check(query.trim().length <= 100 && (!cursor || cursor.length <= 512));
+    check(
+      query.trim().length <= 100 && (!view || identifier(view)) && (!cursor || cursor.length <= 512)
+    );
     const page = await this.request<{ items: Row[]; nextCursor: string | null }>(
       [instance, 'resources', resource],
       params
@@ -214,7 +237,7 @@ export class OperatorApi {
           ...privateRequest,
           params,
           body,
-          headers: { Authorization: 'Bearer ' + this.session.access() },
+          headers: this.session.authorization(),
         })
       );
     } catch (failure) {

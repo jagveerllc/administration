@@ -1,0 +1,136 @@
+@if (opened(); as current) {
+  @let item = current.record;
+  @if (failed()) {
+    <h1 class="page-title mb-6" i18n>Request</h1>
+    @if (busy()) {
+      <p class="card flex items-center gap-3 text-sm text-fg-2" role="status">
+        <span class="spinner spinner-sm" aria-hidden="true"></span>
+        <ng-container i18n>Loading the request…</ng-container>
+      </p>
+    } @else {
+      <app-load-error
+        message="We couldn’t open this request."
+        i18n-message
+        detail="You may not have access to it any more, or the connection failed."
+        i18n-detail
+        (retry)="reload()"
+      />
+    }
+  } @else {
+    @if (current.receipt) {
+      <section
+        class="mb-8 rounded-xl border border-success-fg/25 bg-success/8 p-5"
+        aria-labelledby="receipt"
+      >
+        <div role="status"><h2 id="receipt" class="card-title" i18n>Request received</h2></div>
+        @if (current.key) {
+          <p class="mt-1 mb-4 text-sm text-fg-2" i18n>
+            Save both values before leaving. Anyone with them can read this case and send messages.
+            This browser won’t remember them.
+          </p>
+          <div class="space-y-3">
+            <app-copy-field label="Case ID" i18n-label [text]="item.id" />
+            <app-copy-field label="Private key" i18n-label [text]="current.key" secret />
+          </div>
+        } @else {
+          <p class="mt-1 text-sm text-fg-2" i18n>
+            Open My requests when signed in to check for replies.
+          </p>
+        }
+      </section>
+    }
+    <div class="page-header">
+      <div class="min-w-0">
+        <h1 class="page-title">{{ caseName(item.kind) }}</h1>
+        <div class="mt-2 flex flex-wrap items-center gap-2 text-sm text-fg-2">
+          <span class="badge" [class]="statusOf(item.status).badge">{{
+            statusOf(item.status).name
+          }}</span>
+          {{ service() }}
+          <span class="mono text-xs wrap-anywhere text-fg-3">{{ item.id }}</span>
+        </div>
+      </div>
+      <div class="page-actions">
+        <button
+          type="button"
+          class="btn btn-ghost"
+          [disabled]="busy() || locked()"
+          (click)="reload()"
+          i18n
+        >
+          Refresh
+        </button>
+        <a class="btn btn-secondary" routerLink="/" i18n>Close request</a>
+      </div>
+    </div>
+    <div class="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_17rem]">
+      <section class="card min-w-0" aria-labelledby="conversation">
+        <h2 class="card-title mb-4" id="conversation" i18n>Conversation</h2>
+        <app-conversation [record]="item" />
+        @if (reply(); as reply) {
+          <div class="mt-6 border-t border-line pt-5">
+            <app-case-action
+              inline
+              [record]="item"
+              [action]="reply"
+              [send]="send"
+              (updated)="update($event)"
+              (locked)="locked.set($event)"
+              (reload)="reload()"
+              (login)="signIn()"
+            />
+          </div>
+        }
+      </section>
+      <aside class="card min-w-0" aria-labelledby="options">
+        <h2 class="card-title mb-3" id="options" i18n>This request</h2>
+        <div class="grid gap-2">
+          @for (option of actions(); track option.id) {
+            <button
+              type="button"
+              class="btn w-full justify-start"
+              [class]="option.danger ? 'btn-danger-subtle' : 'btn-secondary'"
+              [disabled]="locked()"
+              (click)="action.set(option)"
+            >
+              {{ option.name }}
+            </button>
+          }
+          <button
+            type="button"
+            class="btn btn-secondary w-full justify-start"
+            [disabled]="busy()"
+            (click)="download()"
+            i18n
+          >
+            Download my messages
+          </button>
+        </div>
+        @if (downloadIssue()) {
+          <p class="notice notice-danger mt-3 p-3" role="alert" i18n>
+            Your access could not be confirmed. Refresh this request before downloading.
+          </p>
+        }
+      </aside>
+    </div>
+    @if (action(); as action) {
+      <app-dialog
+        [heading]="action.name"
+        [detail]="caseName(item.kind) + ' · ' + service()"
+        [closable]="!locked()"
+        (closed)="this.action.set(null)"
+      >
+        <app-case-action
+          [record]="item"
+          [action]="action"
+          [send]="send"
+          (updated)="update($event)"
+          (cancelled)="this.action.set(null)"
+          (locked)="locked.set($event)"
+          (reload)="reload()"
+          (login)="signIn()"
+        />
+      </app-dialog>
+    }
+  }
+}

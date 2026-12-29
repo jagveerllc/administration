@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.0 (2026-12-29)
+
+- **The console and Support look and work like the other apps**: the shared frame, controls, dialogs, colours, and the light and the dark
+  theme.
+- **The console has a new order.** The menu has the overview, the cases and each connected service. A service has its own menu, a
+  resource can have tabs, and a record opens in a window that keeps decisions, other changes and removals apart.
+- **A case has its conversation on one side and its actions on the other**, grouped into the decision, the reported item, who handles it,
+  and tasks with deadlines. The list starts with what is open and can show one queue.
+- Support has a page and an address for each topic, for tracking a request and for the person's own requests.
+- **Manifests can say how the console arranges a resource** ([guide](docs/providers.md#arrange-what-the-console-shows)): `group` and
+  `views` of a resource and `kind` of an action. An older Administration refuses such a manifest, so update it before the services.
+- `GET /api/config` and `GET /api/support/config` have the shape that they have in every app, with the version. The image takes the version as
+  the build argument `VERSION`.
+
 ## 0.1.1 (2026-12-29)
 
 - **The console and Support can each have a database login of their own** ([guide](docs/self-hosting.md#database-and-credentials)):

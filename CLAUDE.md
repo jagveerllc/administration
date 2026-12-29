@@ -3,7 +3,7 @@
 Guidance for coding agents working in this repository.
 
 Administration is where the people who run an installation of the Jagveer apps review reports and make editorial and
-administrative changes. The **console** (operators only) shows what each connected service offers and has the reviewers' desk.
+administrative changes. The **console** (operators only) shows what each connected service offers and has the reviewers' cases.
 **Support** (public, optional) is where people report a problem, follow their case and appeal. The apps and Accounts work
 without it. AGPL-3.0-only.
 
@@ -24,7 +24,8 @@ backend/                  .NET 10 (Administration.slnx)
   Administration.Domain/         Cases, clocks, decisions, copies and their rules
   Administration.Infrastructure/ OperationsDb and migrations, CaseDesk, CaseMaintenance, clients of providers and products
   Administration.Tests/          xUnit; ADMINISTRATION_TEST_POSTGRES adds the PostgreSQL tests
-spa/administration/       Angular 22: src/ is the console, support/ the public site, shared/ what both have
+spa/administration/       Angular 22: src/ is the console, support/ the public site, shared/ what both have. Both are in the shared
+                          packages' frame (`AppShell`), with their controls, dialogs and colours
 charts/administration/    Helm chart; ci/ has value sets and template-assertions.sh
 identity/                 The operators' and members' Keycloak clients, with their checks
 examples/                 A small provider (bulletin.mjs), settings and the test of a whole installation
@@ -56,6 +57,9 @@ never published.
 **Who may do what.** Grants and reviewers are in the settings, by the issuer's subject, never in the database. Every read and change
 by an operator is journaled. A provider checks the signed operation again: the console's word alone is never enough. What a
 caller may not know about answers 404.
+
+**The web apps** look like the other apps: use what the shared packages have before making a piece of your own. In the console,
+what decides, what changes and what takes away stay in different places. A provider says which is which (`kind`), never the web app.
 
 **Independent review.** Nobody decides an appeal of their own decision or a case about their own content, unless
 `Support.SoleReviewer` is on, which needs exactly one reviewer. Don't add another way around it.

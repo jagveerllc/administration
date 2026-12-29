@@ -1,0 +1,174 @@
+@if (current(); as resource) {
+  <div class="page-header">
+    <div class="min-w-0">
+      <h1 class="page-title provider-text" dir="auto">{{ resource.label }}</h1>
+      @if (resource.description) {
+        <p class="page-subtitle provider-text max-w-prose" dir="auto">{{ resource.description }}</p>
+      }
+    </div>
+    @if (creations().length) {
+      <div class="page-actions">
+        @for (action of creations(); track action.id) {
+          <button
+            type="button"
+            class="btn btn-primary provider-text"
+            (click)="creating.set(action)"
+            dir="auto"
+          >
+            {{ action.label }}
+          </button>
+        }
+      </div>
+    }
+  </div>
+
+  @if (resource.views; as views) {
+    <div class="tabs mb-5" appTabList [attr.aria-label]="resource.label">
+      @for (tab of views; track tab.id) {
+        <button
+          class="tab provider-text"
+          [appTab]="view() === tab.id"
+          [class.tab-active]="view() === tab.id"
+          controls="records"
+          [id]="'view-' + tab.id"
+          (click)="show(tab.id)"
+          dir="auto"
+        >
+          {{ tab.label }}
+        </button>
+      }
+    </div>
+  }
+
+  <div
+    id="records"
+    [attr.role]="resource.views ? 'tabpanel' : null"
+    [attr.aria-labelledby]="resource.views ? 'view-' + view() : null"
+  >
+    <div class="mb-4 flex flex-wrap items-center gap-2">
+      <form
+        class="flex min-w-0 flex-1 basis-64 gap-2"
+        role="search"
+        autocomplete="off"
+        (ngSubmit)="search(term())"
+      >
+        <label for="search" class="sr-only" i18n>Search {{ resource.label }}</label>
+        <input
+          id="search"
+          class="input max-w-sm min-w-0"
+          type="search"
+          name="q"
+          maxlength="100"
+          placeholder="Search"
+          i18n-placeholder
+          spellcheck="false"
+          [(ngModel)]="term"
+        />
+        <button type="submit" class="btn btn-secondary" i18n>Search</button>
+        @if (query()) {
+          <button type="button" class="btn btn-ghost" (click)="search('')" i18n>Clear</button>
+        }
+      </form>
+      <button
+        type="button"
+        class="btn btn-ghost"
+        [disabled]="records.loading()"
+        (click)="records.load({ keep: true })"
+        i18n
+      >
+        Refresh
+      </button>
+    </div>
+
+    @if (records.error(); as detail) {
+      <app-load-error
+        message="Could not load the records."
+        i18n-message
+        [detail]="detail"
+        (retry)="records.load()"
+      />
+    } @else if (records.items().length || records.cursor()) {
+      <div class="card-flush">
+        <table class="data-table table-fixed" [attr.aria-busy]="records.loading()">
+          <caption class="sr-only">
+            {{
+              resource.label
+            }}
+          </caption>
+          <thead>
+            <tr>
+              @for (column of columns(); track column.key) {
+                <th scope="col" [class]="column.class">
+                  <div class="truncate" dir="auto">{{ column.label }}</div>
+                </th>
+              }
+              <th scope="col" class="w-24"><span class="sr-only" i18n>Open</span></th>
+            </tr>
+          </thead>
+          <tbody #rows>
+            @for (row of records.items(); track row.id) {
+              <tr class="transition-colors hover:bg-surface-2">
+                @for (column of columns(); track column.key; let first = $first) {
+                  <td [class]="column.class">
+                    <div
+                      class="provider-text line-clamp-2"
+                      [class]="first ? 'font-medium text-fg' : 'text-fg-2'"
+                      dir="auto"
+                    >
+                      {{ cell(row, column.key) || (first ? row.id : '—') | shown }}
+                    </div>
+                  </td>
+                }
+                <td class="text-right">
+                  <button
+                    type="button"
+                    class="btn btn-secondary btn-sm"
+                    (click)="selected.set(row)"
+                    i18n
+                  >
+                    Open<span class="sr-only">
+                      {{ cell(row, resource.columns[0].key) || row.id }}</span
+                    >
+                  </button>
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+      <app-load-more [list]="records" [within]="rows" />
+    } @else if (records.loading()) {
+      <p class="card flex items-center gap-3 text-sm text-fg-2" role="status">
+        <span class="spinner spinner-sm" aria-hidden="true"></span>
+        <ng-container i18n>Loading records…</ng-container>
+      </p>
+    } @else {
+      <div class="card empty-state" role="status">
+        @if (query()) {
+          <h2 class="empty-title" i18n>Nothing matches “{{ query() }}”</h2>
+          <p class="empty-text" i18n>Try other words, or clear the search.</p>
+        } @else {
+          <h2 class="empty-title" i18n>Nothing here right now</h2>
+        }
+      </div>
+    }
+  </div>
+
+  @if (selected() || creating()) {
+    <app-record
+      [service]="service()!"
+      [resource]="resource"
+      [manifestSha256]="manifest()!.manifestSha256"
+      [row]="selected()"
+      [create]="creating()"
+      (closed)="close()"
+      (changed)="records.load({ keep: true })"
+      (stale)="refreshService()"
+    />
+  }
+} @else {
+  <div class="card empty-state">
+    <h1 class="empty-title" i18n>This service has no such part</h1>
+    <p class="empty-text" i18n>Choose one from the list, or ask for a role that includes it.</p>
+  </div>
+}

@@ -15,12 +15,7 @@ internal static class SupportRoutes
         if (settings.Public)
         {
             var api = host.MapGroup("/api/support").RequireRateLimiting("intake");
-            api.MapGet("/config", () => new
-            {
-                registration.SourceUrl, registration.Authority, settings.FallbackEmail, settings.TermsUrl, settings.PrivacyUrl,
-                ClientId = settings.MemberClientId,
-                Instances = settings.Queues.Select(q => new InstanceSummary(q.Id, q.Name))
-            });
+            api.MapGet("/config", () => SiteConfiguration.Support(registration, settings));
             api.MapPost("/cases", (HttpContext http, Intake input, CaseDesk desk, CancellationToken ct) =>
                 desk.Open(input, Applicant(http, settings).Subject, ct)).RequireRateLimiting("open");
             api.MapGet("/cases", (HttpContext http, string? cursor, CaseDesk desk, CancellationToken ct) =>

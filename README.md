@@ -10,7 +10,7 @@ Accounts, and each service keeps its own controls.
 
 - **The console**, for operators only. Each connected service describes what it offers, such as featuring a title or approving a price,
   and the console shows an operator what they were granted. Every change has a reason and goes into a journal.
-- **The reviewers' desk**, in the console: a queue for each app with deadlines, holds, messages, decisions and appeals
+- **Cases**, in the console: a queue for each app with deadlines, holds, messages, decisions and appeals
   ([Support](docs/support.md)). The apps hide or show what is decided there.
 - **Support**, an optional public site. People report a problem, with or without an account, follow their case, answer and appeal.
 - **Run by one person or by many.** With several reviewers nobody decides an appeal of their own decision. One person alone can
@@ -22,7 +22,7 @@ One image runs as two services, so that the public site has none of the console'
 
 ```mermaid
 flowchart LR
-  operators([Operators]) --> console[Console and desk<br>private]
+  operators([Operators]) --> console[Console<br>private]
   people([People]) --> support[Support<br>public]
   apps[The apps] -- reports --> console
   console -- decisions --> apps

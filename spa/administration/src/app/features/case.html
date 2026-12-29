@@ -1,0 +1,309 @@
+<nav class="breadcrumb" aria-label="Breadcrumb" i18n-aria-label>
+  <a routerLink="/cases" i18n>Cases</a>
+  @if (item(); as item) {
+    <span aria-hidden="true">/</span>
+    <span class="text-fg-2">{{ caseName(item.kind) }}</span>
+  }
+</nav>
+
+@if (item(); as item) {
+  @let can = actions();
+  <div class="page-header">
+    <div class="min-w-0">
+      <h1 class="page-title">{{ caseName(item.kind) }}</h1>
+      <div class="mt-2 flex flex-wrap items-center gap-1.5">
+        <span class="badge" [class]="statusOf(item.status).badge">{{
+          statusOf(item.status).name
+        }}</span>
+        @if (item.priority === 'urgent') {
+          <span class="badge badge-danger" i18n>Urgent</span>
+        }
+        @if (item.held) {
+          <span class="badge badge-warning" i18n>On hold</span>
+        }
+        <span class="text-sm text-fg-2">{{ cases.serviceName(item.instance) }}</span>
+      </div>
+    </div>
+    <div class="page-actions">
+      <button type="button" class="btn btn-ghost" [disabled]="locked()" (click)="load()" i18n>
+        Refresh
+      </button>
+    </div>
+  </div>
+
+  <div class="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+    <div class="min-w-0 space-y-6">
+      @if (item.hasCopies) {
+        <section class="card" aria-labelledby="reported">
+          <h2 class="card-title" id="reported" i18n>What was reported</h2>
+          @if (copies(); as shown) {
+            @for (entry of shown; track $index) {
+              <article
+                class="mt-4 space-y-3 border-t border-line pt-4 text-sm first-of-type:border-0 first-of-type:pt-0"
+              >
+                <p class="hint mt-0">
+                  <ng-container i18n>As the product showed it</ng-container>
+                  <time [attr.datetime]="entry.at"> {{ entry.at | date: 'medium' }}</time>
+                </p>
+                @if (entry.copy.url; as url) {
+                  <a
+                    class="link wrap-anywhere"
+                    [href]="url"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    >{{ url }}</a
+                  >
+                }
+                @if (entry.copy.text) {
+                  <p class="wrap-anywhere whitespace-pre-wrap" dir="auto">{{ entry.copy.text }}</p>
+                }
+                @if (entry.copy.context) {
+                  <p
+                    class="wrap-anywhere whitespace-pre-wrap text-fg-2"
+                    dir="auto"
+                    [textContent]="entry.copy.context"
+                  ></p>
+                }
+                @for (picture of pictures(entry); track $index) {
+                  <img
+                    class="max-w-full rounded-lg border border-line"
+                    [src]="picture"
+                    alt="Reported picture {{ $index + 1 }}"
+                    i18n-alt
+                  />
+                }
+                @if (entry.copy.path) {
+                  <p class="hint wrap-anywhere">
+                    {{ entry.copy.path }} · {{ entry.copy.browser }} · {{ entry.copy.window }} ·
+                    {{ entry.copy.language }}
+                  </p>
+                }
+                @if (entry.copy.log) {
+                  <pre
+                    class="max-h-96 overflow-auto rounded-lg bg-surface-2 p-3 text-xs"
+                    tabindex="0"
+                    role="region"
+                    aria-label="Browser log"
+                    i18n-aria-label
+                    >{{ entry.copy.log }}</pre>
+                }
+              </article>
+            }
+          } @else {
+            <p class="mt-1 text-sm text-fg-2" i18n>
+              A copy of the reported content is kept with this case. It can be private or
+              distressing. Opening it is recorded.
+            </p>
+            @if (copyIssue()) {
+              <p class="notice notice-danger mt-3" role="alert">{{ copyIssue() }}</p>
+            }
+            <button
+              type="button"
+              class="btn btn-secondary btn-sm mt-3"
+              [disabled]="copying()"
+              (click)="showCopies(item.id)"
+              i18n
+            >
+              Show what was reported
+            </button>
+          }
+        </section>
+      }
+
+      <section class="card" aria-labelledby="conversation">
+        <h2 class="card-title mb-4" id="conversation" i18n>Conversation</h2>
+        <app-conversation [record]="item" staff />
+        @if (messages().length) {
+          <div class="mt-6 border-t border-line pt-3">
+            <div class="tabs mb-4" appTabList aria-label="Write" i18n-aria-label>
+              @for (message of messages(); track message.action.id) {
+                <button
+                  class="tab"
+                  [id]="'tab-' + message.action.id"
+                  [controls]="'write-' + message.action.id"
+                  [appTab]="writing() === message.action.id"
+                  [class.tab-active]="writing() === message.action.id"
+                  [disabled]="locked() && writing() !== message.action.id"
+                  (click)="write(message.action.id)"
+                >
+                  {{ message.tab }}
+                </button>
+              }
+            </div>
+            <!-- Both stay, so that a draft is still there after a look at the other, and never lands in it. -->
+            @for (message of messages(); track message.action.id) {
+              <div
+                role="tabpanel"
+                [id]="'write-' + message.action.id"
+                [attr.aria-labelledby]="'tab-' + message.action.id"
+                [hidden]="writing() !== message.action.id"
+              >
+                <app-case-action
+                  inline
+                  staff
+                  [record]="item"
+                  [action]="message.action"
+                  [send]="send"
+                  (updated)="update($event)"
+                  (locked)="locked.set($event)"
+                  (reload)="load()"
+                  (login)="signIn()"
+                />
+              </div>
+            }
+          </div>
+        }
+      </section>
+    </div>
+
+    <aside class="min-w-0 space-y-4" aria-label="About this case" i18n-aria-label>
+      @if (can.decision.length) {
+        <section class="card" aria-labelledby="decision">
+          <h2 class="card-title" id="decision" i18n>Decision</h2>
+          <p class="hint mb-3" i18n>Each of these closes the case.</p>
+          <ng-container
+            [ngTemplateOutlet]="buttons"
+            [ngTemplateOutletContext]="{ of: can.decision }"
+          />
+        </section>
+      }
+      @if (can.item.length) {
+        <section class="card" aria-labelledby="item">
+          <h2 class="card-title mb-3" id="item" i18n>Reported item</h2>
+          <ng-container [ngTemplateOutlet]="buttons" [ngTemplateOutletContext]="{ of: can.item }" />
+        </section>
+      }
+      <section class="card" aria-labelledby="handling">
+        <h2 class="card-title" id="handling" i18n>Handling</h2>
+        <dl class="mt-3 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm">
+          <dt class="text-fg-3" i18n>Assigned to</dt>
+          <dd class="text-right wrap-anywhere">
+            @if (cases.mine(item)) {
+              <ng-container i18n>You</ng-container>
+            } @else if (item.assignee) {
+              {{ item.assignee }}
+            } @else {
+              <ng-container i18n>Nobody</ng-container>
+            }
+          </dd>
+          <dt class="text-fg-3" i18n>Next deadline</dt>
+          <dd class="text-right" [class.text-danger-fg]="pastDue(item)">
+            {{ (item.dueAt | date: 'medium') || '—' }}
+          </dd>
+        </dl>
+        @if (item.held) {
+          <p class="notice notice-warning mt-3 p-3" i18n>
+            On hold: nothing of this case may be deleted.
+          </p>
+        }
+        @if (can.handling.length) {
+          <div class="mt-4">
+            <ng-container
+              [ngTemplateOutlet]="buttons"
+              [ngTemplateOutletContext]="{ of: can.handling }"
+            />
+          </div>
+        }
+      </section>
+      @if (can.task.length || item.duties?.length) {
+        <section class="card" aria-labelledby="tasks">
+          <h2 class="card-title" id="tasks" i18n>Tasks and deadlines</h2>
+          @if (item.duties?.length) {
+            <ul class="mt-3 space-y-2 text-sm">
+              @for (duty of item.duties; track duty.duty) {
+                <li class="flex flex-wrap items-baseline justify-between gap-x-4">
+                  <span class="capitalize">{{ duty.duty }}</span>
+                  <time class="text-xs text-fg-3" [attr.datetime]="duty.dueAt"
+                    >{{ duty.dueAt | date: 'medium' : 'UTC' }} UTC</time
+                  >
+                </li>
+              }
+            </ul>
+          }
+          @if (can.task.length) {
+            <div class="mt-4">
+              <ng-container
+                [ngTemplateOutlet]="buttons"
+                [ngTemplateOutletContext]="{ of: can.task }"
+              />
+            </div>
+          }
+        </section>
+      }
+      <section class="card" aria-labelledby="details">
+        <h2 class="card-title" id="details" i18n>Details</h2>
+        <dl class="mt-3 space-y-3 text-sm">
+          <div>
+            <dt class="text-fg-3" i18n>Contact</dt>
+            <dd class="wrap-anywhere" dir="auto">{{ item.contact || '—' }}</dd>
+            @if (item.representative) {
+              <dd class="text-fg-3" i18n>Submitted by a representative</dd>
+            }
+          </div>
+          <div>
+            <dt class="text-fg-3" i18n>Received</dt>
+            <dd>{{ item.receivedAt | date: 'medium' }}</dd>
+          </div>
+          <div>
+            <dt class="text-fg-3" i18n>Case ID</dt>
+            <dd class="mono text-xs wrap-anywhere">{{ item.id }}</dd>
+          </div>
+          <div>
+            <dt class="text-fg-3" i18n>Revision</dt>
+            <dd>{{ item.revision }}</dd>
+          </div>
+        </dl>
+      </section>
+    </aside>
+  </div>
+
+  @if (action(); as action) {
+    <app-dialog
+      [heading]="action.name"
+      [detail]="caseName(item.kind) + ' · ' + cases.serviceName(item.instance)"
+      [closable]="!locked()"
+      (closed)="this.action.set(null)"
+    >
+      <app-case-action
+        staff
+        [record]="item"
+        [action]="action"
+        [send]="send"
+        (updated)="update($event)"
+        (cancelled)="this.action.set(null)"
+        (locked)="locked.set($event)"
+        (reload)="load()"
+        (login)="signIn()"
+      />
+    </app-dialog>
+  }
+} @else if (issue()) {
+  <h1 class="page-title mb-6" i18n>Case</h1>
+  <app-load-error
+    message="This case is unavailable."
+    i18n-message
+    [detail]="issue()"
+    (retry)="load()"
+  />
+} @else {
+  <p class="flex items-center gap-3 text-sm text-fg-2" role="status">
+    <span class="spinner" aria-hidden="true"></span>
+    <ng-container i18n>Loading the case…</ng-container>
+  </p>
+}
+
+<ng-template #buttons let-of="of">
+  <div class="grid gap-2">
+    @for (option of $any(of); track option.id) {
+      <button
+        type="button"
+        class="btn w-full justify-start"
+        [class]="option.danger ? 'btn-danger-subtle' : 'btn-secondary'"
+        [disabled]="locked()"
+        (click)="action.set(option)"
+      >
+        {{ option.name }}
+      </button>
+    }
+  </div>
+</ng-template>

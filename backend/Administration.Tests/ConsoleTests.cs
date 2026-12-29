@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using Administration.Domain;
 using Administration.Application;
 using Administration.Infrastructure;
@@ -20,8 +21,17 @@ public sealed class ConsoleTests
         await using var app = new ConsoleFactory();
         var client = app.Connect(null);
         var text = await client.GetStringAsync("/api/config");
-        Assert.Contains(ConsoleFactory.Issuer, text);
-        Assert.Contains("\"requiredAcr\":\"2\"", text);
+        var config = JsonDocument.Parse(text).RootElement;
+        Assert.Equal("Administration", config.GetProperty("app").GetProperty("name").GetString());
+        Assert.NotEqual("", config.GetProperty("app").GetProperty("version").GetString());
+        Assert.Equal(ConsoleFactory.Issuer, config.GetProperty("signIn").GetProperty("authority").GetString());
+        Assert.Equal("administrator", config.GetProperty("signIn").GetProperty("clientId").GetString());
+        // As in every app: the shared frame of the web apps reads it.
+        var customization = config.GetProperty("customization");
+        Assert.Equal(1, customization.GetProperty("version").GetInt32());
+        Assert.Equal("administration", customization.GetProperty("instance").GetProperty("productId").GetString());
+        Assert.Equal(["source"], customization.GetProperty("links").EnumerateObject().Select(link => link.Name));
+        Assert.Equal("""{"requiredAcr":"2","casesEnabled":false}""", config.GetProperty("settings").GetRawText());
         Assert.DoesNotContain("north", text);
         Assert.DoesNotContain("editor", text);
         Assert.DoesNotContain("signingKey", text);
@@ -66,6 +76,24 @@ public sealed class ConsoleTests
         Assert.Equal(HttpStatusCode.NotFound, (await reader.PostAsJsonAsync(Pin, NewChange(app))).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsJsonAsync(Pin.Replace("north", "south"), NewChange(app))).StatusCode);
         Assert.Equal(0, app.Provider.Posts);
+    }
+
+    [Fact]
+    public async Task A_resource_keeps_its_heading_and_tabs_and_lists_one_of_them()
+    {
+        await using var app = new ConsoleFactory();
+        var client = app.Connect();
+        var resource = Assert.Single((await client.GetFromJsonAsync<ApprovedManifest>("/api/instances/north/manifest"))!.Resources);
+        Assert.Equal("Community", resource.Group);
+        Assert.Equal(["current", "past"], resource.Views!.Select(v => v.Id));
+        Assert.Equal("approve", Assert.Single(resource.Actions).Kind);
+        (await client.GetAsync(North + "?q=a%26b&view=past&cursor=2")).EnsureSuccessStatusCode();
+        Assert.Equal("?q=a%26b&view=past&cursor=2", app.Provider.Query);
+        (await client.GetAsync(North)).EnsureSuccessStatusCode();
+        Assert.Equal("?q=", app.Provider.Query);
+        foreach (var view in new[] { "future", "", "past%26q%3Db", "PAST" })
+            Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync(North + "?view=" + view)).StatusCode);
+        Assert.Equal("?q=", app.Provider.Query);
     }
 
     [Fact]

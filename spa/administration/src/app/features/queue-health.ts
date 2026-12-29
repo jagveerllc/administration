@@ -1,21 +1,12 @@
 import { DatePipe } from '@angular/common';
-import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { HttpErrorResponse } from '@angular/common/http';
 import { Component, DestroyRef, inject, signal } from '@angular/core';
-import { Subscription, defer } from 'rxjs';
-import { caseId, privateRequest } from '../../../shared/case';
-import { Session } from '../core/session';
+import { ToastService } from '@jagveerllc/platform/ui';
+import { caseId } from '../../../shared/case';
+import { Cases, type Health } from '../core/cases';
 
-interface Health {
-  dispatchConfigured: boolean;
-  pending: number;
-  oldestPending: string | null;
-  unacknowledged: number;
-  overdue: number;
-  feeds: { instance: string; epoch: string; position: number; acknowledged: number }[];
-}
-
-// Do not display a malformed or incomplete snapshot as an empty queue.
-function valid(snapshot: Health) {
+// A malformed or incomplete answer must not look like an empty queue.
+function valid(snapshot: Health): boolean {
   const count = (n: number) => Number.isSafeInteger(n) && n >= 0;
   return (
     typeof snapshot?.dispatchConfigured === 'boolean' &&
@@ -39,62 +30,38 @@ function valid(snapshot: Health) {
   );
 }
 
+/** What waits in all queues of the operator, and whether each product has taken its decisions. Read when it is opened. */
 @Component({
   selector: 'app-queue-health',
   imports: [DatePipe],
   templateUrl: './queue-health.html',
-  host: { class: 'mb-5 block' },
 })
 export class QueueHealth {
-  private readonly http = inject(HttpClient);
-  private readonly session = inject(Session);
-  private request?: Subscription;
-  protected readonly expanded = signal(false);
+  protected readonly cases = inject(Cases);
+  private readonly lifecycle = inject(DestroyRef);
+  private readonly toast = inject(ToastService);
   protected readonly snapshot = signal<Health | null>(null);
   protected readonly issue = signal('');
-  protected readonly denied = signal(false);
 
   constructor() {
-    inject(DestroyRef).onDestroy(() => this.request?.unsubscribe());
+    void this.refresh();
   }
 
-  protected toggle() {
-    this.expanded.update((value) => !value);
-    if (this.expanded()) this.refresh();
-    else {
-      this.request?.unsubscribe();
-      this.snapshot.set(null);
-      if (!this.denied()) this.issue.set('');
-    }
-  }
-
-  protected refresh() {
-    if (!this.expanded() || this.denied()) return;
-    this.request?.unsubscribe();
+  protected async refresh(): Promise<void> {
     this.snapshot.set(null);
     this.issue.set('');
-    this.request = defer(() =>
-      this.http.get<Health>('/api/cases/health', {
-        ...privateRequest,
-        headers: { Authorization: 'Bearer ' + this.session.access() },
-      })
-    ).subscribe({
-      next: (snapshot) => {
-        if (!valid(snapshot)) {
-          this.issue.set($localize`Incomplete queue data. Refresh to try again.`);
-          return;
-        }
-        this.snapshot.set(snapshot);
-      },
-      error: (error: unknown) => {
-        if (error instanceof HttpErrorResponse && error.status === 401) this.session.expire();
-        else if (error instanceof HttpErrorResponse && [403, 404].includes(error.status)) {
-          this.denied.set(true);
-          this.issue.set(
-            $localize`Queue health is unavailable. Refresh the case list to check access.`
-          );
-        } else this.issue.set($localize`Couldn’t load queue health. Try again.`);
-      },
-    });
+    try {
+      const snapshot = await this.cases.health();
+      if (this.lifecycle.destroyed) return;
+      if (valid(snapshot)) this.snapshot.set(snapshot);
+      else this.issue.set($localize`The answer was incomplete. Refresh to try again.`);
+    } catch (error) {
+      this.issue.set($localize`Could not load the queue health. Try again.`);
+      // Not this operator's any more: its tab goes, and with it this page.
+      if (error instanceof HttpErrorResponse && [403, 404].includes(error.status)) {
+        this.cases.canReadHealth.set(false);
+        this.toast.error($localize`You don’t watch over the queues any more.`);
+      }
+    }
   }
 }

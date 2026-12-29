@@ -1,0 +1,331 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import type { TestSite } from '../../shared/testing';
+import { openConsole } from './testing';
+
+const id = '12345678-0000-4000-8000-abc123abc123';
+const list = '/api/cases?status=open';
+const one = '/api/cases/' + id;
+const act = one + '/actions';
+const receivedAt = '2028-03-04T08:00:00Z';
+const record = {
+  id,
+  kind: 'report',
+  status: 'new',
+  instance: 'east',
+  categories: ['report'],
+  revision: 1,
+  messages: [] as unknown[],
+  receivedAt,
+  dueAt: null as string | null,
+  actions: [] as string[],
+  priority: 'routine',
+  held: false,
+  assignee: null as string | null,
+  contact: null,
+  representative: false,
+  reference: 'a user supplied URL',
+};
+const queues = [
+  { id: 'east', name: 'East Observatory' },
+  { id: 'west', name: 'West Observatory' },
+];
+
+describe('The cases in the console', () => {
+  let site: TestSite;
+  afterEach(() => site.http.verify());
+
+  async function cases(page: object = { items: [] }) {
+    site = await openConsole({ casesEnabled: true, path: '/cases' });
+    await site.answer(list, { queues, ...page });
+  }
+
+  async function open(item: object) {
+    await cases({ items: [{ ...record, ...item }] });
+    site.root.querySelector<HTMLElement>('app-case-row a')!.click();
+    await site.settle();
+    await site.answer(one, { ...record, ...item });
+  }
+
+  it('isn’t there when the installation has no cases', async () => {
+    site = await openConsole({ path: '/' });
+    expect(site.has('Cases', 'header')).toBe(false);
+    expect(site.text).not.toContain('Open cases');
+  });
+
+  it('begins with what is open, names each service and says when a case is due', async () => {
+    const dueAt = '2031-04-05T09:00:00Z';
+    await cases({
+      items: [
+        { ...record, dueAt, assignee: 'person-1' },
+        { ...record, id: id.slice(0, -1) + '4', instance: 'west', dueAt: '2020-01-01T00:00:00Z' },
+        { ...record, id: id.slice(0, -1) + '5', priority: 'urgent' },
+      ],
+    });
+    const rows = [...site.root.querySelectorAll('app-case-row')].map((row) => row.textContent);
+    expect(rows[0]).toContain('East Observatory');
+    expect(rows[0]).toContain('Assigned to you');
+    expect(rows[0]).toContain('Due Apr 5');
+    expect(rows[1]).toContain('West Observatory');
+    expect(rows[1]).toContain('Overdue: ');
+    expect(rows[2]).toContain('Received Mar 4');
+    expect(rows[2]).toContain('Urgent');
+    await site.fill('#queue', 'west');
+    await site.answer(list + '&instance=west', { items: [], queues });
+    await site.fill('#status', '');
+    await site.answer('/api/cases?instance=west', { items: [], queues });
+    expect(site.text).toContain('No cases match these filters');
+  });
+
+  it('refuses a list with something that isn’t a case', async () => {
+    await cases({ items: [{ ...record, id: '../admin' }] });
+    expect(site.text).toContain('Could not load the cases.');
+  });
+
+  it('tells the owner from the applicant, and shows a deadline after the case was closed', async () => {
+    const dueAt = '2031-04-05T09:00:00Z';
+    const message = (author: string, audience: string, revision: number, text: string) => ({
+      author,
+      audience,
+      revision,
+      message: text,
+      at: receivedAt,
+    });
+    await open({
+      status: 'closed',
+      dueAt,
+      duties: [{ duty: 'notice', dueAt }],
+      messages: [
+        message('applicant', 'applicant', 1, 'Report'),
+        message('applicant', 'owner', 3, 'Appeal'),
+        message('operator', 'owner', 4, 'Reviewed'),
+        message('operator', 'applicant', 5, '<b>Done</b>'),
+      ],
+    });
+    const messages = [...site.root.querySelectorAll('app-conversation li')].map(
+      (item) => item.textContent
+    );
+    expect(messages[0]).toContain('Applicant');
+    expect(messages[1]).toContain('Content owner');
+    expect(messages[1]).not.toContain('Applicant');
+    expect(messages[2]).toContain('Support, to the content owner');
+    expect(messages[2]).toContain('Revision 4');
+    expect(messages[3]).toContain('Support, to the applicant');
+    expect(messages[3]).toContain('<b>Done</b>');
+    const duty = site.root.querySelector('[aria-labelledby="tasks"] time');
+    expect(duty?.getAttribute('datetime')).toBe(dueAt);
+  });
+
+  it('warns who reads the answer', async () => {
+    await open({ actions: ['reply', 'note'], replyAudience: 'owner' });
+    expect(site.text).toContain('Reply to the content owner');
+    expect(site.text).toContain('Never identify the reporter.');
+    expect(site.text).not.toContain('The applicant will see this message.');
+  });
+
+  it('keeps a draft of the answer out of the private note', async () => {
+    await open({ actions: ['reply', 'note'], replyAudience: 'applicant' });
+    await site.fill('#write-reply textarea', 'To the person');
+    await site.press('Private note');
+    const note = site.root.querySelector<HTMLTextAreaElement>('#write-note textarea')!;
+    expect(note.value).toBe('');
+    await site.fill('#write-note textarea', 'For us');
+    await site.press('Add private note', '#write-note');
+    const post = site.http.expectOne(act);
+    expect(post.request.body).toMatchObject({ action: 'note', message: 'For us', revision: 1 });
+    post.flush({ ...record, revision: 2, actions: ['reply', 'note'] });
+    await site.settle();
+    expect(note.value).toBe('');
+    await site.press('Reply', '[role="tablist"]');
+    expect(site.root.querySelector<HTMLTextAreaElement>('#write-reply textarea')?.value).toBe(
+      'To the person'
+    );
+  });
+
+  it('groups what the server allows by what it is for, and leaves out what it doesn’t know', async () => {
+    await open({
+      actions: ['restrict', 'dismiss', 'assign', 'hold', 'complete/notice', 'link-item', 'unknown'],
+    });
+    const names = (section: string) =>
+      [...site.root.querySelectorAll(`[aria-labelledby="${section}"] button`)].map((item) =>
+        item.textContent.trim()
+      );
+    expect(names('decision')).toEqual(['Dismiss case', 'Restrict access']);
+    expect(site.control('Restrict access').className).toContain('btn-danger');
+    expect(names('handling')).toEqual(['Assign to me', 'Place hold']);
+    expect(names('tasks')).toEqual(['Close notice task']);
+    expect(names('item')).toEqual(['Verify and link item']);
+    expect(site.text).not.toContain('unknown');
+  });
+
+  it('checks the product’s own ID separately, and sends deadlines in UTC', async () => {
+    const target = '9514d060-0123-4000-baba-000000000a01';
+    await open({ actions: ['link-item', 'deadline/notice'], verifiableKinds: ['title'] });
+    await site.press('Verify and link item');
+    const field = '[role="dialog"] input[name="itemId"]';
+    expect(site.root.querySelector<HTMLInputElement>(field)?.value).toBe('');
+    await site.fill(field, target.toUpperCase());
+    await site.fill('[role="dialog"] textarea', 'Matched');
+    await site.press('Verify and link item', '.dialog-footer');
+    const link = site.http.expectOne(act);
+    expect(link.request.body).toMatchObject({
+      itemKind: 'title',
+      itemId: target,
+      revision: 1,
+      action: 'link-item',
+    });
+    link.flush({ ...record, revision: 2, actions: ['deadline/notice', 'deadline/restoration'] });
+    await site.settle();
+    expect(site.root.querySelector('[role="dialog"]')).toBeNull();
+
+    await site.press('Record deadline');
+    await site.fill('[role="dialog"] select', 'deadline/restoration');
+    const when = '2030-01-01T12:00';
+    await site.fill('[role="dialog"] input[name="due"]', when);
+    await site.fill('[role="dialog"] textarea', 'Approved by counsel');
+    await site.press('Record deadline', '.dialog-footer');
+    const due = site.http.expectOne(act);
+    expect(due.request.body).toMatchObject({
+      action: 'deadline/restoration',
+      deadline: new Date(when).toISOString(),
+      revision: 2,
+    });
+    expect(due.request.body.itemId).toBeUndefined();
+  });
+
+  it('reads the case again after somebody else changed it', async () => {
+    await open({ kind: 'privacy', revision: 4, actions: ['hold'] });
+    await site.press('Place hold');
+    await site.fill('[role="dialog"] textarea', 'Pending review');
+    await site.press('Place hold', '.dialog-footer');
+    const post = site.http.expectOne(act);
+    expect(post.request.headers.get('Authorization')).toBe('Bearer spec-token');
+    expect(post.request.body).toMatchObject({ action: 'hold', revision: 4 });
+    post.flush(null, { status: 409, statusText: 'Conflict' });
+    await site.settle();
+    expect(site.root.querySelector('[data-testid="close-dialog"]')).toBeNull();
+    await site.press('Reload case');
+    await site.answer(one, { ...record, actions: ['release'], held: true });
+    expect(site.root.querySelector('[role="dialog"]')).toBeNull();
+    expect(site.text).toContain('nothing of this case may be deleted');
+    expect(site.has('Release hold')).toBe(true);
+  });
+
+  it('retries an unknown outcome with the same request, and lets nothing else start meanwhile', async () => {
+    await open({ actions: ['escalate', 'reply'] });
+    await site.press('Escalate');
+    await site.fill('[role="dialog"] textarea', 'Urgent');
+    await site.press('Escalate', '.dialog-footer');
+    const first = site.http.expectOne(act);
+    first.flush(null, { status: 503, statusText: 'Unavailable' });
+    await site.settle();
+    expect(site.control('Escalate', 'aside').disabled).toBe(true);
+    await site.press('Retry request');
+    const retry = site.http.expectOne(act);
+    expect(retry.request.body).toEqual(first.request.body);
+    retry.flush({ ...record, revision: 2, actions: ['escalate', 'reply'] });
+    await site.settle();
+    expect(site.control('Escalate', 'aside').disabled).toBe(false);
+  });
+
+  it('doesn’t say why a case can’t be opened', async () => {
+    site = await openConsole({ casesEnabled: true, path: '/cases/' + id });
+    await site.answer(one, { detail: 'private text' }, 404);
+    expect(site.text).toContain('This case is unavailable.');
+    expect(site.text).not.toContain('private text');
+    await site.go('/cases/not-a-case');
+    expect(site.text).toContain('This case is unavailable.');
+  });
+
+  it('shows a copy of the report only when asked, as text and pictures', async () => {
+    const copies = one + '/copies';
+    await open({ hasCopies: true });
+    site.http.expectNone(copies);
+    expect(site.root.querySelector('main img')).toBeNull();
+    await site.press('Show what was reported');
+    await site.answer(copies, null, 503);
+    expect(site.text).toContain('Could not load what was reported');
+    await site.press('Show what was reported');
+    await site.answer(copies, [
+      {
+        at: receivedAt,
+        copy: {
+          url: 'javascript:alert(1)',
+          text: '<img src="https://invalid.test/action">',
+          images: [{ type: 'image/png', data: 'iVBORw0KGgo=' }],
+          log: 'TypeError: x',
+        },
+      },
+    ]);
+    expect(site.text).toContain('<img src="https://invalid.test/action">');
+    expect(site.root.querySelector('pre')?.textContent).toBe('TypeError: x');
+    const pictures = [...site.root.querySelectorAll<HTMLImageElement>('main img')];
+    expect(pictures.map(({ src }) => src)).toEqual(['data:image/png;base64,iVBORw0KGgo=']);
+    expect(site.root.querySelector('article a')?.getAttribute('href')).toMatch(/^unsafe:/);
+  });
+
+  describe('Queue health', () => {
+    const path = '/api/cases/health';
+    const health = {
+      dispatchConfigured: false,
+      pending: 3,
+      oldestPending: '2030-05-06T12:30:00Z',
+      unacknowledged: 2,
+      overdue: 4,
+      feeds: [{ instance: 'west', epoch: id, position: 21, acknowledged: 16 }],
+    };
+
+    it('is offered only when the server grants it', async () => {
+      await cases();
+      expect(site.has('Queue health')).toBe(false);
+      await site.press('Refresh');
+      await site.answer(list, { items: [], canReadCaseHealth: false });
+      expect(site.has('Queue health')).toBe(false);
+      site.http.expectNone(path);
+    });
+
+    it('is read when it is opened, and gone when it is left or the session ends', async () => {
+      await cases({ items: [], canReadCaseHealth: true });
+      site.http.expectNone(path);
+      await site.press('Queue health');
+      const read = site.http.expectOne(path);
+      const { request } = read;
+      expect(request.headers.get('Authorization')).toBe('Bearer spec-token');
+      expect(request.cache).toBe('no-store');
+      expect(request.redirect).toBe('error');
+      read.flush(health);
+      await site.settle();
+      expect(site.text).toContain('Not set up');
+      expect(site.text).toContain('5 behind');
+      expect(site.text).toContain('West Observatory');
+      expect(site.root.querySelector('app-queue-health time')?.getAttribute('datetime')).toBe(
+        health.oldestPending
+      );
+      await site.press('Cases', '[role="tablist"]');
+      expect(site.text).not.toContain('5 behind');
+      await site.press('Queue health');
+      await site.answer(path, health);
+      site.session.expire();
+      await site.settle();
+      expect(site.text).not.toContain('5 behind');
+    });
+
+    it('never shows an incomplete answer as an empty queue, and ends with the right to see it', async () => {
+      await cases({ items: [], canReadCaseHealth: true });
+      await site.press('Queue health');
+      await site.answer(path, health);
+      await site.press('Refresh', 'app-queue-health');
+      expect(site.text).not.toContain('5 behind');
+      await site.answer(path, { ...health, overdue: -5 });
+      expect(site.text).toContain('The answer was incomplete.');
+      await site.press('Refresh', 'app-queue-health');
+      await site.answer(path, { ...health, feeds: [], oldestPending: null, pending: 0 });
+      expect(site.text).toContain('No service has asked for decisions yet.');
+      expect(site.root.querySelector('app-queue-health time')).toBeNull();
+      await site.press('Refresh', 'app-queue-health');
+      await site.answer(path, { detail: 'private text' }, 404);
+      expect(site.text).not.toContain('private text');
+      expect(site.root.querySelector('app-queue-health')).toBeNull();
+      expect(site.has('Queue health')).toBe(false);
+    });
+  });
+});

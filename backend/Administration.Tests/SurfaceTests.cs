@@ -82,8 +82,12 @@ public sealed class SurfaceTests
         var guest = members.Connect(null);
         guest.DefaultRequestHeaders.Add("X-Instance-Key", members.MachineKey);
         var config = await guest.GetFromJsonAsync<JsonElement>("/api/support/config");
-        Assert.Equal("https://example.test/privacy", config.GetProperty("privacyUrl").GetString());
-        Assert.Equal("north", Assert.Single(config.GetProperty("instances").EnumerateArray()).GetProperty("id").GetString());
+        var links = config.GetProperty("customization").GetProperty("links");
+        Assert.Equal(["privacy", "source"], links.EnumerateObject().Select(link => link.Name));
+        Assert.Equal("https://example.test/privacy", links.GetProperty("privacy").GetString());
+        Assert.Equal("support", config.GetProperty("signIn").GetProperty("clientId").GetString());
+        Assert.Equal("""{"members":true,"fallbackEmail":"operator@example.test","instances":[{"id":"north","name":"Bulletins"}]}""",
+            config.GetProperty("settings").GetRawText());
         foreach (var path in new[] { "/api/config", "/api/cases", "/api/instances", "/internal/support/v1/north/decisions?after=0" })
             Assert.Equal(HttpStatusCode.NotFound, (await guest.GetAsync(path)).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await members.Connect("reviewer").GetAsync("/api/cases")).StatusCode);

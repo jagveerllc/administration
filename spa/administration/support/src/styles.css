@@ -1,35 +1,7 @@
 @import 'tailwindcss' source(none);
 @import '@jagveerllc/design/tailwind.css';
 @import '@jagveerllc/design/instance.css';
+@import '../../shared/accent.css';
 @source './';
 @source '../../shared';
-@source '../../node_modules/@jagveerllc/platform/fesm2022/*ui*.mjs';
-:root {
-  --accent: #a2f4da;
-  --accent-hover: #c2ffe9;
-  --on-accent: #0c362f;
-  --accent-fg: #93ebd1;
-}
-:root[data-theme='light'] {
-  --accent: #105b58;
-  --accent-hover: #164a46;
-  --on-accent: white;
-  --accent-fg: #105b58;
-  --color-canvas: #fbfcfb;
-  --color-fg: #112f31;
-  --color-line: #d5dfde;
-  --color-fg-3: #475d60;
-}
-.hero {
-  background: linear-gradient(
-    112deg,
-    var(--color-accent-soft),
-    color-mix(in srgb, var(--color-accent-fg) 6%, var(--color-surface))
-  );
-}
-:root[data-theme='light'] .hero {
-  background: linear-gradient(112deg, #e2f6ef, #ecf5ed);
-}
-.topic {
-  box-shadow: 0 2px 5px #0b322f06;
-}
+@source '../../node_modules/@jagveerllc/platform/fesm2022/*.mjs';

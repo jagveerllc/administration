@@ -9,7 +9,10 @@ FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0@sha256:20ea3ff6
 WORKDIR /src
 COPY backend/ ./
 RUN dotnet restore Administration.Api --locked-mode
-RUN dotnet publish Administration.Api -c Release --no-restore -p:UseAppHost=false --self-contained false -o /app
+# After the restore: a new version would otherwise repeat it.
+ARG VERSION=0.0.0-dev
+RUN dotnet publish Administration.Api -c Release --no-restore -p:UseAppHost=false --self-contained false -o /app \
+      -p:Version="$VERSION" -p:InformationalVersion="$VERSION" -p:IncludeSourceRevisionInInformationalVersion=false
 
 COPY --from=browser /src/dist/administrator/browser/ /app/wwwroot/
 COPY --from=browser /src/dist/administrator/3rdpartylicenses.txt /app/
@@ -24,8 +27,10 @@ WORKDIR /app
 ENV ASPNETCORE_HTTP_PORTS="8080;8081" ADMINISTRATION_INTERNAL_PORT=8081
 EXPOSE 8080 8081
 COPY --from=api /app/ ./
+ARG VERSION=0.0.0-dev
 ARG REVISION=dev
 LABEL org.opencontainers.image.source=https://github.com/jagveerllc/administration \
-      org.opencontainers.image.licenses=AGPL-3.0-only org.opencontainers.image.revision=$REVISION
+      org.opencontainers.image.licenses=AGPL-3.0-only org.opencontainers.image.version=$VERSION \
+      org.opencontainers.image.revision=$REVISION
 USER $APP_UID
 ENTRYPOINT ["dotnet", "Administration.Api.dll"]

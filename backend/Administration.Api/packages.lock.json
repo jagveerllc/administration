@@ -4,14 +4,14 @@
     "net10.0": {
       "Jagveer.Platform.Runtime": {
         "type": "Direct",
-        "requested": "[0.1.7, 0.1.7]",
-        "resolved": "0.1.7",
-        "contentHash": "Utjc6gDBeKfzUEXQUakZPiOvMmHtyahHy73Pibd04rtq//C/OufL6t8OLl4FRDrbWgg/aE2qK3I5v++SOKT9aQ==",
+        "requested": "[0.1.8, 0.1.8]",
+        "resolved": "0.1.8",
+        "contentHash": "SVopl60S66I8qgIDmW4SDtyKwdg8GpQ6JKXy+OaRWVzQhmYfZyvBYyMzaEwQx7rOwmMEA9CkF4/LGNX5kOamWw==",
         "dependencies": {
           "AWSSDK.S3": "4.1.100.2",
           "FluentValidation.DependencyInjectionExtensions": "11.12.0",
           "Google.Cloud.Storage.V1": "4.16.0",
-          "Jagveer.Platform.Accounts.Client": "0.1.7",
+          "Jagveer.Platform.Accounts.Client": "0.1.8",
           "MediatR": "12.5.0",
           "Microsoft.AspNetCore.Authentication.JwtBearer": "10.0.16",
           "Microsoft.Bcl.Cryptography": "10.0.16",
@@ -150,16 +150,16 @@
       },
       "Jagveer.Platform.Accounts.Client": {
         "type": "Transitive",
-        "resolved": "0.1.7",
-        "contentHash": "yqbSI51xaEkpRqTOZwUII2Jmt7R0YyEyeC26rklY0Ei2Z32AaMfZcFbEx3159iotjcqK0NhYTJR+WO1pJV16Cg==",
+        "resolved": "0.1.8",
+        "contentHash": "GcmjXn0cykDkGR6kcvhOBWsaTRlbIdy+Ko3GWvUg5RAoD6iSw+GEvB/E3dMojZrdTNprsTpAjzwSOibRsiaghw==",
         "dependencies": {
-          "Jagveer.Platform.Contracts": "0.1.7"
+          "Jagveer.Platform.Contracts": "0.1.8"
         }
       },
       "Jagveer.Platform.Contracts": {
         "type": "Transitive",
-        "resolved": "0.1.7",
-        "contentHash": "YmYSDWxGjoVTm+bdBpYUzCKZ3mJdbF8wGWFBDQHkDSq+82ncqu2Nsrjy9FIefO1X8L+HiEib4NBPNMBBWx4qrw=="
+        "resolved": "0.1.8",
+        "contentHash": "aEf9sp2PQ0V/JG5uiexh80PH5kL8OLwAV0+MrRZ/nYpMjIA2cBIGfGJRuzgmSPJq7ijHIrdToysG4nHBd46Ftg=="
       },
       "MediatR": {
         "type": "Transitive",

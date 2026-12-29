@@ -5,7 +5,7 @@ namespace Administration.Application;
 public interface IProviderClient
 {
     Task<Manifest> Discover(Provider provider, string subject, CancellationToken ct);
-    Task<ItemPage> List(Provider provider, string subject, string resource, string? q, string? cursor, CancellationToken ct);
+    Task<ItemPage> List(Provider provider, string subject, string resource, string? q, string? view, string? cursor, CancellationToken ct);
     Task<Receipt> Change(Provider provider, string subject, string resource, string action, Change change, CancellationToken ct);
 }
 

@@ -262,15 +262,15 @@ app.MapGet("/health/ready", async (OperationsDb db, CancellationToken ct) =>
 app.MapSupport(support, settings);
 if (!support.Public)
 {
-    app.MapGet("/api/config", () => new { settings.Authority, settings.ClientId, settings.RequiredAcr, settings.SourceUrl, settings.SupportUrl, CasesEnabled = support.Enabled });
+    app.MapGet("/api/config", () => SiteConfiguration.Console(settings, support));
     var api = app.MapGroup("/api/instances").RequireAuthorization("operator").RequireRateLimiting("operator");
     api.MapGet("", async (ClaimsPrincipal user, ISender sender, CancellationToken ct) =>
         new { Items = await sender.Send(new Instances(Operator(user)), ct) });
     api.MapGet("/{instance}/manifest", (string instance, ClaimsPrincipal user, ISender sender, CancellationToken ct) =>
         sender.Send(new Discover(Operator(user), instance), ct));
-    api.MapGet("/{instance}/resources/{resource}", (string instance, string resource, string? q, string? cursor,
+    api.MapGet("/{instance}/resources/{resource}", (string instance, string resource, string? q, string? view, string? cursor,
         ClaimsPrincipal user, ISender sender, CancellationToken ct) =>
-        sender.Send(new Search(Operator(user), instance, resource, q, cursor), ct));
+        sender.Send(new Search(Operator(user), instance, resource, q, view, cursor), ct));
     api.MapPost("/{instance}/resources/{resource}/actions/{action}", (string instance, string resource, string action,
         [FromBody] ReviewedChange change, ClaimsPrincipal user, ISender sender, CancellationToken ct) =>
         sender.Send(new Execute(Operator(user), instance, resource, action, change), ct));

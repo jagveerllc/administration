@@ -1,0 +1,169 @@
+<div class="page-header">
+  <div>
+    <nav class="breadcrumb" aria-label="Breadcrumb" i18n-aria-label>
+      <a routerLink="/" i18n>Topics</a>
+      <span aria-hidden="true">/</span>
+      <span class="text-fg-2">{{ topic().name }}</span>
+    </nav>
+    <h1 class="page-title">{{ topic().name }}</h1>
+    <p class="page-subtitle" i18n>Give the team enough information to find the issue.</p>
+  </div>
+</div>
+<form class="card space-y-5" autocomplete="off" ngNativeValidate (ngSubmit)="submit()">
+  <fieldset class="space-y-5" [disabled]="!!pending()">
+    @if (danger()) {
+      <p class="notice notice-warning" i18n>
+        If someone is in immediate danger, contact local emergency services now. Do not download or
+        share images of abuse.
+      </p>
+    }
+    <div>
+      <label class="label" for="service" i18n>Service</label>
+      <select class="select" name="service" id="service" [(ngModel)]="instance" required>
+        @for (service of settings.instances; track service.id) {
+          <option [value]="service.id">{{ service.name }}</option>
+        }
+      </select>
+    </div>
+    <div>
+      <label class="label" for="reference">
+        <ng-container i18n>Link or reference</ng-container>&ngsp;
+        <span class="font-normal text-fg-3" i18n>(optional)</span>
+      </label>
+      <input
+        class="input"
+        id="reference"
+        name="reference"
+        maxlength="500"
+        [(ngModel)]="reference"
+        spellcheck="false"
+        aria-describedby="reference-hint"
+      />
+      <p id="reference-hint" class="hint" i18n>
+        Check any prefilled text. Remove private access codes and sign-in links.
+      </p>
+    </div>
+    <div>
+      <label class="label" for="details" i18n>What happened?</label>
+      <p class="mb-2 text-sm text-fg-2" id="guide">
+        @switch (kind()) {
+          @case ('privacy') {
+            <ng-container i18n
+              >Describe the data and the action you want us to take. We may need to verify your
+              authority before acting.</ng-container
+            >
+          }
+          @case ('bug') {
+            <ng-container i18n
+              >Include the steps, device and browser, and describe what you expected to
+              see.</ng-container
+            >
+          }
+          @case ('copyright') {
+            <ng-container i18n
+              >Identify the original work and the material to remove. Include your authority to act,
+              contact information, a good-faith statement, an accuracy statement under penalty of
+              perjury and your signature.</ng-container
+            >
+          }
+          @case ('counter-notice') {
+            <ng-container i18n
+              >Identify the removed work and its former location. Include your signature, contact
+              information, a statement under penalty of perjury of mistake or misidentification,
+              consent to the applicable federal court’s jurisdiction and acceptance of
+              service.</ng-container
+            >
+          }
+          @case ('intimate-imagery') {
+            <ng-container i18n
+              >Describe where to find the content, explain why it was shared without consent and
+              include your signature and authority to act. Do not send the images.</ng-container
+            >
+          }
+          @default {
+            <ng-container i18n
+              >Describe the issue and tell us what you’d like the team to do.</ng-container
+            >
+          }
+        }
+      </p>
+      <textarea
+        id="details"
+        name="details"
+        rows="6"
+        class="textarea"
+        [(ngModel)]="details"
+        required
+        maxlength="2000"
+        spellcheck="false"
+        aria-describedby="guide details-hint"
+      ></textarea>
+      <div class="flex items-start justify-between gap-4">
+        <p class="hint" id="details-hint" i18n>
+          Leave out passwords, identity documents and private images.
+        </p>
+        <p class="hint shrink-0 tabular-nums">{{ details().length }} / 2000</p>
+      </div>
+    </div>
+    <div>
+      <label class="label" for="contact">
+        <ng-container i18n>Contact email</ng-container>&ngsp;
+        <span class="font-normal text-fg-3" i18n>(optional)</span>
+      </label>
+      <input
+        id="contact"
+        name="contact"
+        class="input"
+        type="email"
+        [(ngModel)]="contact"
+        maxlength="254"
+        spellcheck="false"
+        aria-describedby="contact-hint"
+      />
+      <p class="hint" id="contact-hint" i18n>Check the case here for replies.</p>
+    </div>
+    <label class="flex items-start gap-3 text-sm">
+      <input
+        type="checkbox"
+        class="mt-0.5 size-4 shrink-0 accent-accent"
+        [(ngModel)]="representative"
+        name="representative"
+      />
+      <span i18n>I’m authorized to act on someone else’s behalf.</span>
+    </label>
+    <details class="rounded-xl border border-line px-4 py-3">
+      <summary class="cursor-pointer text-sm font-medium" i18n>
+        Other topics that apply (optional)
+      </summary>
+      <div class="mt-3 grid gap-3 sm:grid-cols-2">
+        @for (other of others(); track other.id) {
+          <label class="flex items-start gap-3 text-sm">
+            <input
+              type="checkbox"
+              class="mt-0.5 size-4 shrink-0 accent-accent"
+              [checked]="additional().includes(other.id)"
+              (change)="toggle(other.id)"
+            />
+            {{ other.name }}
+          </label>
+        }
+      </div>
+    </details>
+  </fieldset>
+  @if (issue()) {
+    <p class="notice notice-danger" role="alert">{{ issue() }}</p>
+  }
+  <div class="flex flex-wrap justify-end gap-2 border-t border-line pt-5">
+    <a class="btn btn-secondary" routerLink="/" i18n>Cancel</a>
+    <button type="submit" class="btn btn-primary" [disabled]="busy() || !details().trim()">
+      @if (busy()) {
+        <span class="spinner spinner-sm" aria-hidden="true"></span>
+        <ng-container i18n>Submitting…</ng-container>
+      } @else if (pending()) {
+        <ng-container i18n>Retry request</ng-container>
+      } @else {
+        <ng-container i18n>Submit request</ng-container>
+      }
+    </button>
+  </div>
+</form>

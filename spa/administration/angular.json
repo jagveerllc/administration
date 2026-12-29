@@ -156,7 +156,7 @@
             "assets": [
               {
                 "glob": "**/*",
-                "input": "support/public"
+                "input": "public"
               },
               {
                 "glob": "new-version.js",

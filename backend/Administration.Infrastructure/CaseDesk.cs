@@ -2,6 +2,7 @@ using System.Net.Mail;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Administration.Application;
 using Administration.Domain;
 using Microsoft.EntityFrameworkCore;
@@ -9,7 +10,9 @@ using Microsoft.Extensions.Logging;
 
 namespace Administration.Infrastructure;
 
-public sealed record CasePage(CaseView[] Items, string? NextCursor, bool CanReadCaseHealth);
+// Queues are the reviewer's own, for the filter above the list. An applicant gets none.
+public sealed record CasePage(CaseView[] Items, string? NextCursor, bool CanReadCaseHealth,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InstanceSummary[]? Queues = null);
 public sealed record Viewer(string? Subject, string? Key, bool Staff = false);
 
 public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProvider clock, IJournal audit, TeamOwnership ownership,
@@ -148,7 +151,9 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
         var owned = !viewer.Staff && viewer.Subject != null ? await ownership.Owned(viewer.Subject, ct) : [];
         var query = Scoped(viewer, false, owned).AsNoTracking();
         if (!string.IsNullOrEmpty(instance)) query = query.Where(c => c.Instance == instance);
-        if (!string.IsNullOrEmpty(status)) query = query.Where(c => c.Status == status);
+        // What still needs somebody, whatever its status is.
+        if (status == "open") query = query.Where(c => c.Status != "closed");
+        else if (!string.IsNullOrEmpty(status)) query = query.Where(c => c.Status == status);
         var offset = 0;
         if (cursor != null && (!int.TryParse(cursor, out offset) || offset is < 0 or > 1000000)) throw Rejection.Invalid();
         var page = await query.OrderBy(c => c.DueAt == null).ThenBy(c => c.DueAt)
@@ -167,7 +172,8 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
                 await audit.Read(viewer.Subject!, group.Key, "case-list", ct);
         }
         return new(visible.Select(c => View(c, viewer)).ToArray(), page.Count > 100 ? (offset + 100).ToString() : null,
-            viewer.Staff && settings.Queues.Any(q => q.Custodians.Contains(viewer.Subject)));
+            viewer.Staff && settings.Queues.Any(q => q.Custodians.Contains(viewer.Subject)),
+            viewer.Staff ? [.. settings.Queues.Where(q => q.Reviewers.Contains(viewer.Subject)).Select(q => new InstanceSummary(q.Id, q.Name))] : null);
     }
 
     private static void Record(SupportCase c, Guid request, string fingerprint, string? subject, bool staff,

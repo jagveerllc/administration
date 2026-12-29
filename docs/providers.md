@@ -1,7 +1,8 @@
 # Register a provider
 
 A provider publishes a small JSON manifest and implements the related private HTTP operations.
-The console renders a list, search, pagination and confirmation for each permitted action.
+The console renders a list, search, pagination and confirmation for each permitted action. The manifest can also
+[say where each of them belongs](#arrange-what-the-console-shows).
 Use a new protocol revision for a different interaction. Never return scripts, remote templates or
 arbitrary action URLs. See the [v1 schema and exchange examples](https://github.com/jagveerllc/packages/blob/main/docs/administration.md)
 and the [local bulletin example](../examples/README.md).
@@ -24,6 +25,20 @@ The API repeats discovery before listing and executing. An unexpected digest dis
 A changed approval requires refreshing the browser's review. Remove a grant or instance by updating
 the registration, rolling all replicas and checking that the old operator can no longer act.
 
+## Arrange what the console shows
+
+An operator finds a service in the menu at the top and its resources in the menu beside the page. These optional fields sort them,
+and grant nothing. The [protocol](https://github.com/jagveerllc/packages/blob/main/docs/administration.md#how-the-console-arranges-a-resource)
+has their exact rules.
+
+* `group` of a resource is the heading that it stands under in the menu.
+* `views` of a resource are its tabs, such as what waits for a decision and what was decided. The console sends the ID of the open tab
+  as `view`. Administration refuses one that the approved manifest doesn't name.
+* `kind` of an action puts it where people expect it: `create` above the list, `approve` and `reject` side by side at the end of a
+  record, and `remove` apart from all others, in red. An action without a kind is an ordinary change.
+
+The first column names a record: it is the heading of the record's window and the first thing in its row.
+
 ## Implement the endpoints
 
 Serve the following paths under `/internal/administration/v1/` on a private HTTPS origin. Do not
@@ -33,7 +48,7 @@ within 512 KiB. Prefer a small page and opaque cursor. The caller caps requests 
 | Method and relative path | Signed capability | Result |
 | --- | --- | --- |
 | `GET manifest` | `manifest` | A v1 manifest for this instance |
-| `GET resources/{resource}?q=…&cursor=…` | `{resource}.read` | Items, revision tokens, available actions and nullable `nextCursor` |
+| `GET resources/{resource}?q=…&view=…&cursor=…` | `{resource}.read` | Items, revision tokens, available actions and nullable `nextCursor` |
 | `POST resources/{resource}/actions/{action}` | `{resource}.{action}` | An applied receipt with the request ID and resulting revision |
 
 The backend sends a new HS256 bearer for each request. Verify the signature against this instance's

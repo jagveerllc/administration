@@ -1,15 +1,17 @@
-import { provideHttpClient, withNoXsrfProtection } from '@angular/common/http';
-import { bootstrapApplication } from '@angular/platform-browser';
-import { SupportApp } from './app';
+import { startSite } from '../../shared/site';
+import { routes } from './routes';
+import { type Settings, linked, signIn } from './settings';
 
-const email = document.querySelector('#fallback-email')?.textContent?.trim();
-if (email && !email.includes('{')) document.documentElement.dataset['fallback'] = email;
-const scheme = window.matchMedia('(prefers-color-scheme: light)');
-const update = () =>
-  (document.documentElement.dataset['theme'] = scheme.matches ? 'light' : 'dark');
-update();
-scheme.addEventListener('change', update);
-
-void bootstrapApplication(SupportApp, {
-  providers: [provideHttpClient(withNoXsrfProtection())],
+void startSite<Settings>({
+  config: '/api/support/config',
+  routes,
+  signIn,
+  open: linked,
+  // The page came with what to do without the form. Trying again is all that is missing.
+  failed: () => {
+    const retry = document.querySelector<HTMLButtonElement>('#retry');
+    if (!retry) return;
+    retry.hidden = false;
+    retry.addEventListener('click', () => location.reload());
+  },
 });

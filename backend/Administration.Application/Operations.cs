@@ -16,7 +16,7 @@ public sealed class ListInstances(Registration registry) : IRequestHandler<Insta
 public sealed record ApprovedManifest(int Version, string InstanceId, Resource[] Resources, string ManifestSha256);
 public sealed record ReviewedChange(string ItemId, string Revision, string Reason, Guid RequestId, string ManifestSha256, Dictionary<string, string>? Values = null);
 public sealed record Discover(Actor Actor, string Instance) : IRequest<ApprovedManifest>;
-public sealed record Search(Actor Actor, string Instance, string Resource, string? Query, string? Cursor) : IRequest<ItemPage>;
+public sealed record Search(Actor Actor, string Instance, string Resource, string? Query, string? View, string? Cursor) : IRequest<ItemPage>;
 public sealed record Execute(Actor Actor, string Instance, string Resource, string Action, ReviewedChange Change) : IRequest<Receipt>;
 
 public sealed class ChangeValidator : AbstractValidator<Change>
@@ -63,8 +63,9 @@ public sealed class Operations(Registration registry, IProviderClient client, IJ
             request.Cursor != null && !Protocol.Text(request.Cursor, 512))
             throw Rejection.Invalid();
         var resource = await RequireResource(provider, grant, request.Resource, ct);
+        if (request.View != null && resource.Views?.Any(v => v.Id == request.View) != true) throw Rejection.Invalid();
         await journal.Read(grant.Subject, provider.Id, resource.Id, ct);
-        var page = await client.List(provider, grant.Subject, resource.Id, request.Query, request.Cursor, ct);
+        var page = await client.List(provider, grant.Subject, resource.Id, request.Query, request.View, request.Cursor, ct);
         return page.ForOperator(resource, grant.Filter(resource));
     }
 

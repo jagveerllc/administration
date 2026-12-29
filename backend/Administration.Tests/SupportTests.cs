@@ -50,6 +50,41 @@ public sealed class SupportTests
     }
 
     [Fact]
+    public async Task Reviewers_see_what_is_open_and_the_queues_they_work_on()
+    {
+        var queue = "open-" + Guid.NewGuid().ToString("N");
+        await using var app = new ConsoleFactory
+        {
+            UseCases = true, Queue = queue,
+            Settings = new()
+            {
+                ["Support:Queues:1:Id"] = "other",
+                ["Support:Queues:1:Name"] = "Somebody else’s",
+                ["Support:Queues:1:Reviewers:0"] = "another"
+            }
+        };
+        var reviewer = app.Connect("reviewer");
+        await using (var db = app.Database())
+        {
+            foreach (var status in new[] { "new", "review", "appealed", "closed" })
+                db.Cases.Add(new SupportCase { Instance = queue, Kind = "other", Reference = status, Status = status, ReceivedAt = DateTime.UtcNow });
+            await db.SaveChangesAsync();
+        }
+        async Task<string[]> List(string status)
+        {
+            var page = (await reviewer.GetFromJsonAsync<CasePage>($"/api/cases?instance={queue}&status={status}"))!;
+            Assert.Equal(new InstanceSummary(queue, "Bulletins"), Assert.Single(page.Queues!));
+            return [.. page.Items.Select(c => c.Status).Order(StringComparer.Ordinal)];
+        }
+        Assert.Equal(["appealed", "new", "review"], await List("open"));
+        Assert.Equal(["closed"], await List("closed"));
+        Assert.Equal(4, (await List("")).Length);
+
+        await using var members = new ConsoleFactory { UseCases = true, Public = true, Queue = queue, Beside = app };
+        Assert.DoesNotContain("queues", await members.Connect("member", "support-api", "support").GetStringAsync(Public));
+    }
+
+    [Fact]
     public async Task Member_history_requires_separate_client_and_subject()
     {
         await using var app = new ConsoleFactory { UseCases = true, Public = true };

@@ -22,12 +22,14 @@ internal sealed class BulletinProvider : HttpMessageHandler
     public bool ExtraValue { get; set; }
     public int Posts { get; private set; }
     public int Calls { get; private set; }
+    public string? Query { get; private set; }
     public Dictionary<Guid, Receipt> Results { get; } = [];
 
     public byte[] ManifestBytes(string id) => JsonSerializer.SerializeToUtf8Bytes(
         new Manifest(1, id, [new Resource("bulletins", "Bulletins", "Public notices",
             [new Column("heading", "Heading")],
-            [new Operation("pin", Altered && id == "north" ? "Replace" : "Pin", "Show first", true)])]),
+            [new Operation("pin", Altered && id == "north" ? "Replace" : "Pin", "Show first", true, Kind: "approve")],
+            "Community", [new ResourceView("current", "Current"), new ResourceView("past", "Past")])]),
         JsonSerializerOptions.Web);
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
@@ -75,6 +77,7 @@ internal sealed class BulletinProvider : HttpMessageHandler
             case root + "resources/bulletins":
                 Assert.Equal("bulletins.read", capability);
                 Assert.Equal(HttpMethod.Get, request.Method);
+                Query = uri.Query;
                 var fields = new Dictionary<string, string> { ["heading"] = id };
                 if (ExtraValue) fields.Add("private", "not in contract");
                 return new HttpResponseMessage(HttpStatusCode.OK)

@@ -22,9 +22,11 @@ public sealed class ProviderClient(IHttpClientFactory factory, TimeProvider cloc
         return Read(bytes, provider.Id);
     }
 
-    public async Task<ItemPage> List(Provider provider, string subject, string resource, string? q, string? cursor, CancellationToken ct)
+    public async Task<ItemPage> List(Provider provider, string subject, string resource, string? q, string? view, string? cursor,
+        CancellationToken ct)
     {
         var query = "?q=" + Uri.EscapeDataString(q ?? string.Empty) +
+            (view == null ? "" : "&view=" + view) +
             (cursor == null ? "" : "&cursor=" + Uri.EscapeDataString(cursor));
         return Decode<ItemPage>(await Send(provider, subject, resource + ".read", "resources/" + resource + query, null, ct));
     }

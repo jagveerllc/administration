@@ -160,8 +160,8 @@ Rehearse deletion and hold restoration before enabling any retention policy.
 
 Before verification, the applicant can correct the contact email on a privacy case or withdraw
 a standalone request. A parallel safety or legal concern keeps its own clock. Withdrawal cannot
-erase a hold. Signed-in Team owners can select **Open by case ID** to access an eligible decision.
-**Download my correspondence** repeats the authorization check and produces the currently visible
+erase a hold. Signed-in Team owners can select **Track a request** to access an eligible decision by its case ID.
+**Download my messages** repeats the authorization check and produces the currently visible
 thread only. Use the Accounts and product export procedures for the rest of a subject’s data.
 
 Set `Processors` on each private queue to an array of up to 12 stable processor IDs, for example
@@ -217,7 +217,7 @@ copyright, safety or threat case to an item on its own product. Add an exact pri
 `ServiceKey` to that entry in the operator's `Support.Queues`. Do not expose this endpoint or key on
 the public process. Limit network access to registered services. Use a separate queue for identities.
 
-Select **Link item**, choose a registered kind and enter the canonical UUID from an independently
+Select **Verify and link item**, choose a registered kind and enter the canonical UUID from an independently
 verified source. The private product route `POST /internal/support/v1/{instance}/verify-item` checks
 the reviewer and returns the current author and version. A restriction requires a second lookup.
 If ownership or version changed, investigate and obtain a current case. The linked notice contributes

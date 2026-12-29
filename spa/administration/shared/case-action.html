@@ -1,0 +1,163 @@
+<form class="contents" (ngSubmit)="submit()">
+  <div [class]="inline() ? 'space-y-4' : 'dialog-body space-y-4'">
+    @if (linking()) {
+      <div>
+        <label class="label" [for]="form + '-kind'" i18n>Product item type</label>
+        <select
+          class="select"
+          name="kind"
+          [id]="form + '-kind'"
+          [(ngModel)]="targetKind"
+          [disabled]="!!pending()"
+          required
+        >
+          @for (type of record().verifiableKinds; track type) {
+            <option [value]="type">{{ type }}</option>
+          }
+        </select>
+      </div>
+      <div>
+        <label class="label" [for]="form + '-item'" i18n>Product item ID</label>
+        <input
+          class="input"
+          name="itemId"
+          [id]="form + '-item'"
+          [(ngModel)]="targetId"
+          [disabled]="!!pending()"
+          required
+          maxlength="36"
+          autocomplete="off"
+          spellcheck="false"
+        />
+      </div>
+    }
+    @if (scheduling()) {
+      <div>
+        <label class="label" [for]="form + '-duty'" i18n>Required action</label>
+        <select
+          class="select"
+          name="duty"
+          [id]="form + '-duty'"
+          [(ngModel)]="duty"
+          [disabled]="!!pending()"
+          required
+        >
+          @for (step of deadlines(); track step) {
+            <option [value]="step">{{ step.slice(9) }}</option>
+          }
+        </select>
+      </div>
+      <div>
+        <label class="label" [for]="form + '-due'" i18n>Deadline in your local time</label>
+        <input
+          class="input"
+          name="due"
+          type="datetime-local"
+          [id]="form + '-due'"
+          [(ngModel)]="deadline"
+          [disabled]="!!pending()"
+          required
+        />
+        @if (deadline()) {
+          <p class="hint">{{ deadline() | date: 'medium' : 'UTC' }} UTC</p>
+        }
+      </div>
+    }
+    <div>
+      <label class="label" [for]="form + '-message'">
+        @if (inline()) {
+          {{ action().label ?? action().name }}
+        } @else {
+          @if (action().label; as label) {
+            {{ label }}
+          } @else {
+            <ng-container i18n>Message</ng-container>
+          }
+        }
+      </label>
+      <textarea
+        class="textarea"
+        name="message"
+        rows="4"
+        [id]="form + '-message'"
+        [attr.aria-describedby]="form + '-hint'"
+        autocomplete="off"
+        maxlength="2000"
+        required
+        [(ngModel)]="message"
+        [readOnly]="!!pending()"
+      ></textarea>
+      <div class="flex items-start justify-between gap-4">
+        <p class="hint" [id]="form + '-hint'">{{ action().hint }}</p>
+        <p class="hint shrink-0 tabular-nums">{{ message().length }} / 2000</p>
+      </div>
+    </div>
+    @if (failure()) {
+      <p class="notice notice-danger" role="alert">
+        @switch (failure()) {
+          @case ('sign-in') {
+            <span i18n>Sign in again to continue. This change was not resubmitted.</span>
+          }
+          @case ('refresh') {
+            <span i18n
+              >This case changed or your access ended. Reload before making another change.</span
+            >
+          }
+          @case ('invalid') {
+            <span i18n>Check what you entered and try again.</span>
+          }
+          @default {
+            <span i18n
+              >We couldn’t confirm this change. Retry the same request to check the result.</span
+            >
+          }
+        }
+      </p>
+    }
+  </div>
+  <div [class]="inline() ? 'mt-3 flex flex-wrap justify-end gap-2' : 'dialog-footer'">
+    @if (failure() === 'refresh') {
+      <button type="button" class="btn btn-primary" (click)="reload.emit()" i18n>
+        Reload case
+      </button>
+    } @else if (failure() === 'sign-in') {
+      <button type="button" class="btn btn-secondary" (click)="reload.emit()" i18n>
+        Reload case
+      </button>
+      <button type="button" class="btn btn-primary" (click)="login.emit()" i18n>
+        Sign in again
+      </button>
+    } @else {
+      @if (failure() === 'retry') {
+        <button type="button" class="btn btn-secondary" (click)="reload.emit()" i18n>
+          Reload case
+        </button>
+      } @else if (!inline()) {
+        <button
+          type="button"
+          class="btn btn-secondary"
+          [disabled]="busy()"
+          (click)="cancelled.emit()"
+          i18n
+        >
+          Cancel
+        </button>
+      }
+      <button
+        type="submit"
+        class="btn"
+        [class]="action().danger ? 'btn-danger' : 'btn-primary'"
+        [disabled]="busy() || !ready()"
+      >
+        @if (busy()) {
+          <span class="spinner spinner-sm" aria-hidden="true"></span>
+          <ng-container i18n>Saving…</ng-container>
+        } @else if (pending()) {
+          <ng-container i18n>Retry request</ng-container>
+        } @else {
+          {{ action().name }}
+        }
+      </button>
+    }
+  </div>
+</form>

@@ -1,0 +1,116 @@
+<div class="page-header">
+  <div>
+    <h1 class="page-title" i18n>Cases</h1>
+    <p class="page-subtitle" i18n>Reports, requests and appeals that people sent to Support.</p>
+  </div>
+</div>
+
+@if (cases.canReadHealth()) {
+  <div class="tabs mb-5" appTabList aria-label="Cases" i18n-aria-label>
+    <button
+      class="tab"
+      id="tab-cases"
+      controls="cases-panel"
+      [appTab]="!health()"
+      [class.tab-active]="!health()"
+      (click)="tab.set('cases')"
+      i18n
+    >
+      Cases
+    </button>
+    <button
+      class="tab"
+      id="tab-health"
+      controls="cases-panel"
+      [appTab]="health()"
+      [class.tab-active]="health()"
+      (click)="tab.set('health')"
+      i18n
+    >
+      Queue health
+    </button>
+  </div>
+}
+
+<div
+  id="cases-panel"
+  [attr.role]="cases.canReadHealth() ? 'tabpanel' : null"
+  [attr.aria-labelledby]="cases.canReadHealth() ? (health() ? 'tab-health' : 'tab-cases') : null"
+>
+  @if (health()) {
+    <app-queue-health />
+  } @else {
+    <div class="mb-4 flex flex-wrap items-end gap-3">
+      <div class="min-w-0 flex-1 basis-36 sm:max-w-48">
+        <label class="label" for="status" i18n>Status</label>
+        <select
+          id="status"
+          class="select"
+          [ngModel]="cases.status()"
+          (ngModelChange)="narrow({ status: $event })"
+        >
+          <option value="open" i18n>Open</option>
+          @for (status of statuses; track status.id) {
+            <option [value]="status.id">{{ status.name }}</option>
+          }
+          <option value="" i18n>All</option>
+        </select>
+      </div>
+      @if (cases.queues().length > 1) {
+        <div class="min-w-0 flex-1 basis-36 sm:max-w-56">
+          <label class="label" for="queue" i18n>Service</label>
+          <select
+            id="queue"
+            class="select"
+            [ngModel]="cases.queue()"
+            (ngModelChange)="narrow({ queue: $event })"
+          >
+            <option value="" i18n>All services</option>
+            @for (queue of cases.queues(); track queue.id) {
+              <option [value]="queue.id">{{ queue.name }}</option>
+            }
+          </select>
+        </div>
+      }
+      <button
+        type="button"
+        class="btn btn-ghost sm:ml-auto"
+        [disabled]="list.loading()"
+        (click)="list.load({ keep: true })"
+        i18n
+      >
+        Refresh
+      </button>
+    </div>
+
+    @if (list.error(); as detail) {
+      <app-load-error
+        message="Could not load the cases."
+        i18n-message
+        [detail]="detail"
+        (retry)="list.load()"
+      />
+    } @else if (list.items().length || list.cursor()) {
+      <ul class="card-flush divide-y divide-line" #rows [attr.aria-busy]="list.loading()">
+        @for (item of list.items(); track item.id) {
+          <li><app-case-row [record]="item" /></li>
+        }
+      </ul>
+      <app-load-more [list]="list" [within]="rows" />
+    } @else if (list.loading()) {
+      <p class="card flex items-center gap-3 text-sm text-fg-2" role="status">
+        <span class="spinner spinner-sm" aria-hidden="true"></span>
+        <ng-container i18n>Loading cases…</ng-container>
+      </p>
+    } @else {
+      <div class="card empty-state" role="status">
+        @if (cases.status() === 'open' && !cases.queue()) {
+          <h2 class="empty-title" i18n>No open cases</h2>
+          <p class="empty-text" i18n>New reports and requests appear here.</p>
+        } @else {
+          <h2 class="empty-title" i18n>No cases match these filters</h2>
+        }
+      </div>
+    }
+  }
+</div>

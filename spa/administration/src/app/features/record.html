@@ -1,0 +1,266 @@
+<app-dialog
+  [heading]="heading()"
+  [detail]="service().name + ' · ' + resource().label"
+  [busy]="busy() || session.leaving()"
+  panelClass="max-w-2xl"
+  (closed)="close()"
+>
+  <div class="dialog-body space-y-5">
+    @if (receipt(); as result) {
+      <div class="notice notice-success focus:outline-none" #step tabindex="-1" role="status">
+        <div class="min-w-0">
+          <p class="provider-text font-medium text-fg" dir="auto">{{ action()?.label }}</p>
+          <p class="provider-text mt-1 whitespace-pre-wrap" dir="auto">{{ result.message }}</p>
+        </div>
+      </div>
+      <app-copy-field label="Request ID" i18n-label [text]="result.requestId" />
+    } @else if (action(); as pending) {
+      <div class="space-y-3 focus:outline-none" #step tabindex="-1">
+        @if (row()) {
+          <p class="provider-text text-sm font-medium text-fg" dir="auto">{{ name() | shown }}</p>
+        }
+        @if (pending.description) {
+          <p class="provider-text text-sm text-fg-2" dir="auto">{{ pending.description }}</p>
+        }
+      </div>
+      @for (field of pending.fields; track field.key) {
+        <div>
+          <label class="label provider-text" [for]="'change-' + field.key">
+            <bdi>{{ field.label }}</bdi>&ngsp;
+            @if (field.type === 'datetime') {
+              <span i18n>(UTC)</span>&ngsp;
+            }
+            @if (!field.required) {
+              <span class="font-normal text-fg-3" i18n>(optional)</span>
+            }
+          </label>
+          @if (field.type === 'textarea') {
+            <textarea
+              class="textarea"
+              rows="4"
+              [id]="'change-' + field.key"
+              [required]="field.required"
+              [maxLength]="field.maxLength"
+              [ngModel]="values()[field.key]"
+              (ngModelChange)="update(field.key, $event)"
+              [readOnly]="!!command()"
+              autocomplete="off"
+              spellcheck="false"
+            ></textarea>
+          } @else {
+            <input
+              [type]="field.type === 'datetime' ? 'datetime-local' : 'text'"
+              class="input"
+              [id]="'change-' + field.key"
+              [required]="field.required"
+              [maxLength]="field.maxLength"
+              [attr.step]="field.type === 'datetime' ? '0.001' : null"
+              [ngModel]="values()[field.key]"
+              (ngModelChange)="update(field.key, $event)"
+              [readOnly]="!!command()"
+              autocomplete="off"
+              spellcheck="false"
+            />
+          }
+        </div>
+      }
+      <div>
+        <label class="label" for="reason">
+          <ng-container i18n>Reason</ng-container>&ngsp;
+          @if (!pending.requiresReason) {
+            <span class="font-normal text-fg-3" i18n>(optional)</span>
+          }
+        </label>
+        <textarea
+          id="reason"
+          class="textarea"
+          rows="3"
+          maxlength="500"
+          [required]="pending.requiresReason"
+          [readOnly]="!!command()"
+          [(ngModel)]="reason"
+          aria-describedby="reason-hint"
+          autocomplete="off"
+          spellcheck="false"
+        ></textarea>
+        <div class="flex items-start justify-between gap-4">
+          <p id="reason-hint" class="hint" i18n>
+            Kept in the audit record. Leave out private details.
+          </p>
+          <p class="hint shrink-0 tabular-nums">{{ reason().length }} / 500</p>
+        </div>
+      </div>
+      @if (failure()) {
+        <div class="notice notice-warning" role="alert">
+          <div class="min-w-0 space-y-1">
+            <p class="provider-text text-fg">{{ issue() }}</p>
+            @switch (failure()) {
+              @case ('uncertain') {
+                <p i18n>
+                  The outcome is unknown. Retry here with the same request ID. If you close this
+                  window, check the record before making another change.
+                </p>
+              }
+              @case ('sign-in') {
+                <p i18n>
+                  After signing in, find this record again and review the change. It won’t be sent
+                  automatically.
+                </p>
+              }
+              @case ('stale') {
+                <p i18n>
+                  This service’s actions changed. Reload the service, then review the record again.
+                </p>
+              }
+              @case ('rejected') {
+                <p i18n>Reload the records to review the latest version and available actions.</p>
+              }
+            }
+          </div>
+        </div>
+        <app-copy-field label="Request ID" i18n-label [text]="command()!.requestId" />
+      }
+    } @else {
+      <dl class="divide-y divide-line text-sm focus:outline-none" #step tabindex="-1">
+        <!-- The first one is the heading. -->
+        @for (column of resource().columns.slice(1); track column.key) {
+          @if (cell(item(), column.key); as value) {
+            <div class="provider-text grid gap-1 py-3 first:pt-0 sm:grid-cols-[9rem_minmax(0,1fr)]">
+              <dt class="text-fg-3" dir="auto">{{ column.label }}</dt>
+              <dd class="whitespace-pre-wrap text-fg" dir="auto">{{ value | shown }}</dd>
+            </div>
+          }
+        }
+        <div class="grid gap-1 py-3 sm:grid-cols-[9rem_minmax(0,1fr)]">
+          <dt class="text-fg-3" i18n>ID</dt>
+          <dd class="mono wrap-anywhere text-fg-2">{{ item().id }}</dd>
+        </div>
+      </dl>
+      @if (changes().length) {
+        <section aria-labelledby="changes">
+          <h3 class="section-title mb-2" id="changes" i18n>Change</h3>
+          <ng-container
+            [ngTemplateOutlet]="choices"
+            [ngTemplateOutletContext]="{ of: changes() }"
+          />
+        </section>
+      }
+      @if (removals().length) {
+        <section aria-labelledby="removals">
+          <h3 class="section-title mb-2 text-danger-fg" id="removals" i18n>Restrict or remove</h3>
+          <ng-container
+            [ngTemplateOutlet]="choices"
+            [ngTemplateOutletContext]="{ of: removals() }"
+          />
+        </section>
+      }
+      @if (!item().actions.length) {
+        <p class="text-sm text-fg-3" i18n>There is nothing to change on this record.</p>
+      }
+    }
+  </div>
+
+  <div class="dialog-footer">
+    @if (receipt()) {
+      <button type="button" class="btn btn-primary" (click)="close()" i18n>Close</button>
+    } @else if (failure() === 'sign-in') {
+      <button
+        type="button"
+        class="btn btn-secondary"
+        [disabled]="session.leaving()"
+        (click)="close()"
+        i18n
+      >
+        Cancel
+      </button>
+      <button
+        type="button"
+        class="btn btn-primary"
+        [disabled]="session.leaving()"
+        (click)="signIn()"
+        i18n
+      >
+        Sign in again
+      </button>
+    } @else if (failure() === 'stale') {
+      <button type="button" class="btn btn-primary" (click)="close()" i18n>Reload service</button>
+    } @else if (failure() === 'rejected') {
+      <button type="button" class="btn btn-primary" (click)="close()" i18n>Reload records</button>
+    } @else if (action(); as pending) {
+      @if (command()) {
+        <button type="button" class="btn btn-secondary" [disabled]="busy()" (click)="close()" i18n>
+          Close
+        </button>
+      } @else {
+        <button type="button" class="btn btn-secondary" (click)="back()">
+          @if (row()) {
+            <ng-container i18n>Back</ng-container>
+          } @else {
+            <ng-container i18n>Cancel</ng-container>
+          }
+        </button>
+      }
+      <button
+        type="button"
+        class="btn"
+        [class]="red() ? 'btn-danger' : 'btn-primary'"
+        [disabled]="busy() || !ready()"
+        (click)="confirm()"
+      >
+        @if (busy()) {
+          <span class="spinner spinner-sm" aria-hidden="true"></span>
+          <ng-container i18n>Submitting…</ng-container>
+        } @else if (failure()) {
+          <ng-container i18n>Retry request</ng-container>
+        } @else {
+          <bdi>{{ pending.label }}</bdi>
+        }
+      </button>
+    } @else {
+      <button type="button" class="btn btn-secondary mr-auto" (click)="close()" i18n>Close</button>
+      @for (option of decisions().reject; track option.id) {
+        <button type="button" class="btn btn-danger-subtle" (click)="choose(option)">
+          <bdi>{{ option.label }}</bdi>
+        </button>
+      }
+      @for (option of decisions().approve; track option.id) {
+        <button type="button" class="btn btn-primary" (click)="choose(option)">
+          <bdi>{{ option.label }}</bdi>
+        </button>
+      }
+    }
+  </div>
+</app-dialog>
+
+<ng-template #choices let-of="of">
+  <ul class="card-flush divide-y divide-line">
+    @for (option of $any(of); track option.id) {
+      <li>
+        <button
+          type="button"
+          class="provider-text flex w-full items-center gap-4 px-4 py-3 text-left text-sm transition-colors hover:bg-surface-2"
+          (click)="choose(option)"
+        >
+          <span class="min-w-0 flex-1">
+            <bdi class="block font-medium text-fg">{{ option.label }}</bdi>
+            @if (option.description) {
+              <bdi class="mt-0.5 block text-fg-2">{{ option.description }}</bdi>
+            }
+          </span>
+          <svg
+            class="size-4 shrink-0 text-fg-3"
+            fill="none"
+            viewBox="0 0 24 24"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="m8.25 4.5 7.5 7.5-7.5 7.5" />
+          </svg>
+        </button>
+      </li>
+    }
+  </ul>
+</ng-template>
