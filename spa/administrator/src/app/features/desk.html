@@ -93,6 +93,9 @@
       <button class="btn btn-primary" type="submit" [disabled]="loading()" i18n>Refresh</button>
     </form>
   </div>
+  @if (canReadCaseHealth()) {
+    <app-queue-health />
+  }
   @if (issue()) {
     <p class="notice notice-danger" role="alert">{{ issue() }}</p>
   }

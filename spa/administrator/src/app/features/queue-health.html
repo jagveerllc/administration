@@ -1,0 +1,130 @@
+<section class="card-flush" aria-labelledby="queue-health-heading">
+  <h2 id="queue-health-heading">
+    <button
+      type="button"
+      class="flex w-full items-center justify-between gap-3 px-5 py-4 text-left text-sm font-semibold hover:bg-surface-2"
+      [attr.aria-expanded]="expanded()"
+      aria-controls="queue-health"
+      (click)="toggle()"
+    >
+      <span i18n>Queue health</span>
+      <svg
+        width="16"
+        height="16"
+        viewBox="0 0 16 16"
+        fill="none"
+        aria-hidden="true"
+        [class.rotate-180]="expanded()"
+      >
+        <path
+          d="m3 6 5 5 5-5"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+      </svg>
+    </button>
+  </h2>
+  <div
+    id="queue-health"
+    [hidden]="!expanded()"
+    class="space-y-4 border-t border-line px-5 py-4 text-sm"
+  >
+    @if (expanded()) {
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <p class="text-fg-3" i18n>All queues in your custody, regardless of case filters.</p>
+        @if (!denied()) {
+          <button
+            type="button"
+            class="btn btn-secondary btn-sm"
+            (click)="refresh()"
+            [disabled]="!snapshot() && !issue()"
+            i18n
+          >
+            Refresh health
+          </button>
+        }
+      </div>
+      @if (issue()) {
+        <p role="alert" class="notice notice-danger">{{ issue() }}</p>
+      } @else if (snapshot(); as health) {
+        <dl class="grid grid-cols-2 gap-4 sm:grid-cols-4">
+          <div>
+            <dt class="hint" i18n>Overdue cases</dt>
+            <dd
+              class="text-2xl font-semibold tabular-nums"
+              [class.text-danger-fg]="health.overdue > 0"
+            >
+              {{ health.overdue }}
+            </dd>
+          </div>
+          <div>
+            <dt class="hint" i18n>Cases with open alerts</dt>
+            <dd
+              class="text-2xl font-semibold tabular-nums"
+              [class.text-warning-fg]="health.unacknowledged > 0"
+            >
+              {{ health.unacknowledged }}
+            </dd>
+          </div>
+          <div>
+            <dt class="hint" i18n>Pending notices</dt>
+            <dd class="text-2xl font-semibold tabular-nums">{{ health.pending }}</dd>
+          </div>
+          <div>
+            <dt class="hint" i18n>Dispatch relay</dt>
+            <dd class="mt-1 font-semibold">
+              @if (health.dispatchConfigured) {
+                <span i18n>Configured</span>
+              } @else {
+                <span class="text-warning-fg" i18n>Not configured</span>
+              }
+            </dd>
+          </div>
+        </dl>
+        @if (health.oldestPending; as timestamp) {
+          <p class="text-fg-2" i18n>
+            Oldest pending notice
+            <time [attr.datetime]="timestamp">{{ timestamp | date: 'medium' : 'UTC' }} UTC</time>
+          </p>
+        }
+        <div class="border-t border-line pt-4">
+          <h3 class="font-semibold" i18n>Decision feeds</h3>
+          @if (health.feeds.length) {
+            <ul class="divide-y divide-line">
+              @for (feed of health.feeds; track feed.instance) {
+                <li class="flex flex-wrap items-center justify-between gap-2 py-3">
+                  <div class="min-w-0 wrap-anywhere">
+                    <p class="font-semibold">{{ feed.instance }}</p>
+                    <p class="mt-1 text-xs text-fg-3" i18n>
+                      Epoch <span class="font-mono">{{ feed.epoch }}</span>
+                    </p>
+                  </div>
+                  <div class="flex flex-wrap items-center gap-2 tabular-nums">
+                    <span i18n>Acknowledged {{ feed.acknowledged }} of {{ feed.position }}</span>
+                    @if (feed.acknowledged < feed.position) {
+                      <span
+                        class="rounded-md bg-warning/10 px-2 py-1 text-xs font-medium text-warning-fg"
+                        i18n
+                        >{{ feed.position - feed.acknowledged }} behind</span
+                      >
+                    } @else {
+                      <span class="rounded-md bg-surface-2 px-2 py-1 text-xs font-medium" i18n
+                        >Up to date</span
+                      >
+                    }
+                  </div>
+                </li>
+              }
+            </ul>
+          } @else {
+            <p class="mt-2 text-fg-3" i18n>No decision feeds have started.</p>
+          }
+        </div>
+      } @else {
+        <p role="status" class="text-fg-3" i18n>Loading queue health…</p>
+      }
+    }
+  </div>
+</section>

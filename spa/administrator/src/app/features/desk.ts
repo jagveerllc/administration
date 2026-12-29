@@ -13,6 +13,7 @@ import {
 } from '../../../shared/case';
 import { Thread } from '../../../shared/thread';
 import { Session } from '../core/session';
+import { QueueHealth } from './queue-health';
 
 interface StaffCase extends Case {
   held: boolean;
@@ -92,7 +93,7 @@ const actions: CaseAction[] = [
 
 @Component({
   selector: 'app-desk',
-  imports: [FormsModule, DatePipe, Thread],
+  imports: [FormsModule, DatePipe, Thread, QueueHealth],
   templateUrl: './desk.html',
   host: { class: 'mx-auto block w-full max-w-7xl px-4 py-7 sm:px-6 lg:px-8' },
 })
@@ -124,6 +125,7 @@ export class Desk {
       }),
     ];
   });
+  protected readonly canReadCaseHealth = signal(false);
   protected readonly items = signal<StaffCase[]>([]);
   protected readonly active = signal<StaffCase | null>(null);
   protected readonly saving = signal(false);
@@ -167,6 +169,7 @@ export class Desk {
   protected async load(append = false) {
     if (this.saving()) return;
     const epoch = ++this.epoch;
+    this.canReadCaseHealth.set(false);
     this.issue.set('');
     this.loading.set(true);
     this.active.set(null);
@@ -180,9 +183,14 @@ export class Desk {
     const cursor = this.next();
     const params = cursor ? { ...this.filter, cursor } : this.filter;
     try {
-      const page = await this.request<{ items: StaffCase[]; nextCursor?: string }>('', params);
+      const page = await this.request<{
+        items: StaffCase[];
+        nextCursor?: string;
+        canReadCaseHealth?: boolean;
+      }>('', params);
       if (epoch !== this.epoch) return;
       if (!page.items.every((item) => caseId(item.id))) throw new Error();
+      this.canReadCaseHealth.set(page.canReadCaseHealth === true);
       this.items.update((rows) => [
         ...rows,
         ...page.items.filter((item) => !rows.some((r) => r.id === item.id)),
@@ -203,6 +211,7 @@ export class Desk {
   protected async open(id: string) {
     if (this.saving() || !caseId(id)) return;
     const epoch = ++this.epoch;
+    this.canReadCaseHealth.set(false);
     this.issue.set('');
     this.active.set(null);
     this.loading.set(true);

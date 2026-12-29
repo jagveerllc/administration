@@ -58,6 +58,7 @@ describe('Operator console', () => {
   let api: OperatorApi;
   beforeEach(() => {
     session.operator.set('Night shift');
+    session.config.set({});
     TestBed.configureTestingModule({
       imports: [App],
       providers: [
@@ -347,6 +348,111 @@ describe('Operator console', () => {
     });
     post.flush(null, { status: 400, statusText: 'Invalid' });
     await render();
+  });
+
+  const healthPath = '/api/cases/health';
+  const health = {
+    dispatchConfigured: false,
+    pending: 3,
+    oldestPending: '2030-05-06T12:30:00Z',
+    unacknowledged: 2,
+    overdue: 4,
+    feeds: [
+      {
+        instance: 'private-queue',
+        epoch: '12345678-0000-4000-8000-abc123abc123',
+        position: 21,
+        acknowledged: 16,
+      },
+    ],
+  };
+  async function cases(canReadCaseHealth?: boolean) {
+    session.config.set({ casesEnabled: true });
+    await list();
+    await click('Cases');
+    http.expectOne('/api/cases').flush({ items: [], canReadCaseHealth });
+    await render();
+  }
+
+  it('keeps health private unless the authenticated case page grants it', async () => {
+    await cases();
+    expect(root.textContent).not.toContain('Queue health');
+    http.expectNone(healthPath);
+    await click('Refresh');
+    http.expectOne('/api/cases').flush({ items: [], canReadCaseHealth: false });
+    await render();
+    expect(root.textContent).not.toContain('Queue health');
+    http.expectNone(healthPath);
+  });
+
+  it('reads custodian metrics on demand and clears them on close or sign-out', async () => {
+    await cases(true);
+    http.expectNone(healthPath);
+    expect(button('Queue health').getAttribute('aria-expanded')).toBe('false');
+    await click('Queue health');
+    const req = http.expectOne(healthPath);
+    expect(req.request.headers.get('Authorization')).toBe('Bearer spec-token');
+    expect(req.request.cache).toBe('no-store');
+    expect(req.request.credentials).toBe('omit');
+    expect(req.request.redirect).toBe('error');
+    req.flush(health);
+    await render();
+    expect(button('Queue health').getAttribute('aria-expanded')).toBe('true');
+    expect(root.textContent).toContain('Not configured');
+    expect(root.textContent).toContain('5 behind');
+    expect(root.textContent).toContain(health.feeds[0].epoch);
+    expect(root.querySelector('#queue-health time')?.getAttribute('datetime')).toBe(
+      health.oldestPending
+    );
+    await click('Queue health');
+    expect(root.textContent).not.toContain('private-queue');
+    await click('Queue health');
+    http.expectOne(healthPath).flush(health);
+    await render();
+    session.expire();
+    await render();
+    expect(root.textContent).not.toContain('Queue health');
+    expect(root.textContent).not.toContain(health.feeds[0].epoch);
+  });
+
+  it('removes old data on health refresh and stops after access is revoked', async () => {
+    await cases(true);
+    await click('Queue health');
+    http.expectOne(healthPath).flush(health);
+    await render();
+    await click('Refresh health');
+    expect(root.textContent).not.toContain('private-queue');
+    http.expectOne(healthPath).flush({ ...health, overdue: -5 });
+    await render();
+    expect(root.textContent).toContain('Incomplete queue data');
+    await click('Refresh health');
+    http
+      .expectOne(healthPath)
+      .flush({ ...health, feeds: [], oldestPending: null, pending: 0, dispatchConfigured: true });
+    await render();
+    expect(root.textContent).toContain('No decision feeds have started.');
+    expect(root.querySelector('#queue-health time')).toBeNull();
+    await click('Refresh health');
+    http
+      .expectOne(healthPath)
+      .flush({ detail: 'private text' }, { status: 404, statusText: 'Unavailable' });
+    await render();
+    expect(root.textContent).not.toContain('private text');
+    await click('Queue health');
+    await click('Queue health');
+    expect(root.textContent).toContain('Queue health is unavailable.');
+    http.expectNone(healthPath);
+  });
+
+  it('cancels pending health reads when refreshing the list', async () => {
+    await cases(true);
+    await click('Queue health');
+    const req = http.expectOne(healthPath);
+    await click('Refresh');
+    expect(req.cancelled).toBe(true);
+    http.expectOne('/api/cases').flush({ items: [] });
+    await render();
+    expect(root.textContent).not.toContain('Queue health');
   });
 
   it('loads only authorized cases and refreshes on a stale revision', async () => {
