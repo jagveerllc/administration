@@ -152,4 +152,35 @@ public sealed class SupportTests
         Assert.Equal(HttpStatusCode.NotFound, (await guest.GetAsync(path)).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await app.Connect("other", "support-api", "support").GetAsync(path)).StatusCode);
     }
+
+    [Fact]
+    public async Task Only_custodians_see_aggregate_alerts_and_instance_receipts()
+    {
+        var queue = "health-" + Guid.NewGuid().ToString("N");
+        await using var app = new ConsoleFactory { UseCases = true, Queue = queue };
+        var reviewer = app.Connect("reviewer");
+        var deputy = app.Connect("deputy");
+        var at = DateTime.UtcNow.AddSeconds(-10);
+        await using var db = app.Database();
+        var item = new SupportCase { Instance = queue, Kind = "threat", ReceivedAt = at, Reference = "private context" };
+        item.Route(["threat"], at);
+        db.Cases.Add(item);
+        db.Notices.Add(new WorkNotice
+        {
+            CaseId = item.Id, Revision = 1, Instance = queue, Topic = "urgent", CreatedAt = at
+        });
+        db.Heads.Add(new DecisionHead { Instance = queue, Position = 10, Acknowledged = 8 });
+        db.Heads.Add(new DecisionHead { Instance = "out-of-scope-" + Guid.NewGuid().ToString("N") });
+        await db.SaveChangesAsync();
+        Assert.True((await reviewer.GetFromJsonAsync<CasePage>(Cases))!.CanReadCaseHealth);
+        Assert.False((await deputy.GetFromJsonAsync<CasePage>(Cases))!.CanReadCaseHealth);
+        Assert.Equal(HttpStatusCode.NotFound, (await deputy.GetAsync(Cases + "/health")).StatusCode);
+        var metrics = await reviewer.GetFromJsonAsync<JsonElement>(Cases + "/health");
+        Assert.DoesNotContain("private context", metrics.ToString());
+        Assert.Equal(1, metrics.GetProperty("unacknowledged").GetInt32());
+        Assert.Equal(1, metrics.GetProperty("pending").GetInt32());
+        Assert.Equal(0, metrics.GetProperty("overdue").GetInt32());
+        Assert.False(metrics.GetProperty("dispatchConfigured").GetBoolean());
+        Assert.Equal(8, Assert.Single(metrics.GetProperty("feeds").EnumerateArray()).GetProperty("acknowledged").GetInt64());
+    }
 }

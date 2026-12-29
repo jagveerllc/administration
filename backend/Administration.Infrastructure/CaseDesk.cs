@@ -8,7 +8,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Administration.Infrastructure;
 
-public sealed record CasePage(CaseView[] Items, string? NextCursor);
+public sealed record CasePage(CaseView[] Items, string? NextCursor, bool CanReadCaseHealth);
 public sealed record Viewer(string? Subject, string? Key, bool Staff = false);
 
 public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProvider clock, IJournal audit, TeamOwnership ownership)
@@ -92,7 +92,8 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
             foreach (var group in visible.GroupBy(c => c.Instance))
                 await audit.Read(viewer.Subject!, group.Key, "case-list", ct);
         }
-        return new(visible.Select(c => View(c, viewer)).ToArray(), page.Count > 100 ? (offset + 100).ToString() : null);
+        return new(visible.Select(c => View(c, viewer)).ToArray(), page.Count > 100 ? (offset + 100).ToString() : null,
+            viewer.Staff && settings.Queues.Any(q => q.Custodians.Contains(viewer.Subject)));
     }
 
     private static void Record(SupportCase c, Guid request, string fingerprint, string? subject, bool staff,
