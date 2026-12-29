@@ -3,6 +3,8 @@ image: ""
 registrationSecret: administration-registration
 # Use a separate database role with DDL permissions for the migration job if available.
 migrationSecret: ""
+# Supply a separate registration to enable the public Support workload.
+supportSecret: ""
 replicas: 1
 resources:
   requests:

@@ -6,6 +6,7 @@
     "image": { "type": "string", "pattern": "^[^\\s]+$" },
     "registrationSecret": { "type": "string", "minLength": 1 },
     "migrationSecret": { "type": "string" },
+    "supportSecret": { "type": "string" },
     "replicas": { "type": "integer", "minimum": 1 },
     "resources": { "type": "object" }
   },

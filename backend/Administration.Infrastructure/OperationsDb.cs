@@ -9,8 +9,36 @@ public sealed class OperationsDb(DbContextOptions<OperationsDb> options) : DbCon
     public DbSet<OperationRecord> Commands => Set<OperationRecord>();
     public DbSet<ReadRecord> Reads => Set<ReadRecord>();
 
+    public DbSet<SupportCase> Cases => Set<SupportCase>();
+    public DbSet<DuplicateReport> Duplicates => Set<DuplicateReport>();
+    public DbSet<CaseEntry> Entries => Set<CaseEntry>();
+    public DbSet<CaseClock> Clocks => Set<CaseClock>();
+    public DbSet<WorkNotice> Notices => Set<WorkNotice>();
+    public DbSet<ItemDecision> Decisions => Set<ItemDecision>();
+    public DbSet<DecisionHead> Heads => Set<DecisionHead>();
+
     protected override void OnModelCreating(ModelBuilder model)
     {
+        var cases = model.Entity<SupportCase>();
+        cases.Property(x => x.Revision).IsConcurrencyToken();
+        cases.HasIndex(x => new { x.Instance, x.Status, x.ReceivedAt });
+        cases.HasIndex(x => new { x.Instance, x.ItemKind, x.ItemId, x.ItemVersion });
+        cases.HasIndex(x => new { x.Applicant, x.ReceivedAt });
+        cases.HasMany(x => x.History).WithOne().HasForeignKey(x => x.CaseId);
+        cases.HasMany(x => x.Clocks).WithOne().HasForeignKey("CaseId");
+        model.Entity<DuplicateReport>().HasKey(x => x.RequestId);
+        model.Entity<CaseEntry>().Property(x => x.RequestId).ValueGeneratedNever();
+        model.Entity<CaseClock>().Property(x => x.Id).ValueGeneratedNever();
+        model.Entity<CaseEntry>().HasKey(x => x.RequestId);
+        model.Entity<CaseEntry>().HasIndex(x => new { x.CaseId, x.Revision }).IsUnique();
+        model.Entity<CaseClock>().HasIndex(x => x.DueAt);
+        model.Entity<WorkNotice>().HasIndex(x => new { x.CaseId, x.Revision, x.Topic }).IsUnique();
+        model.Entity<WorkNotice>().HasIndex(x => new { x.DeliveredAt, x.CreatedAt });
+        model.Entity<DecisionHead>().HasKey(x => x.Instance);
+        model.Entity<DecisionHead>().Property(x => x.Position).IsConcurrencyToken();
+        model.Entity<DecisionHead>().Property(x => x.Acknowledged).IsConcurrencyToken();
+        model.Entity<ItemDecision>().HasKey(x => new { x.Instance, x.Position });
+        model.Entity<ItemDecision>().HasIndex(x => new { x.Instance, x.Kind, x.ItemId, x.Position });
         var commands = model.Entity<OperationRecord>();
         commands.HasKey(x => x.RequestId);
         commands.Property(x => x.CompletedAt).IsConcurrencyToken();
@@ -40,13 +68,14 @@ public sealed class OperationRecord
     public required string Target { get; init; }
     public required string Revision { get; init; }
     public required string ManifestDigest { get; init; }
+    public string? ValuesDigest { get; init; }
     public required string Reason { get; init; }
     public required DateTimeOffset StartedAt { get; init; }
     public DateTimeOffset? CompletedAt { get; set; }
     public string? Rejected { get; set; }
     public string? AppliedRevision { get; set; }
 
-    internal Intent Intent() => new(RequestId, Subject, Instance, Resource, Action, Target, Revision, ManifestDigest, Reason);
+    internal Intent Intent() => new(RequestId, Subject, Instance, Resource, Action, Target, Revision, ManifestDigest, Reason, ValuesDigest);
 }
 
 public sealed class Journal(IDbContextFactory<OperationsDb> contexts, TimeProvider clock) : IJournal
@@ -71,7 +100,7 @@ public sealed class Journal(IDbContextFactory<OperationsDb> contexts, TimeProvid
             {
                 RequestId = intent.RequestId, Instance = intent.Instance, Subject = intent.Subject,
                 Resource = intent.Resource, Action = intent.Action, Target = intent.Target, Revision = intent.Revision,
-                Reason = intent.Reason, ManifestDigest = intent.ManifestDigest, StartedAt = clock.GetUtcNow()
+                ValuesDigest = intent.ValuesDigest, Reason = intent.Reason, ManifestDigest = intent.ManifestDigest, StartedAt = clock.GetUtcNow()
             });
             try
             {

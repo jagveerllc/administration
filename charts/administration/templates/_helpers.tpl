@@ -29,6 +29,8 @@ containers:
     resources:
       {{- toYaml .values.resources | nindent 6 }}
     env:
+      - name: ADMINISTRATION_SURFACE
+        value: {{ if .public }}support{{ else }}operator{{ end }}
       - name: ADMINISTRATION_CONFIG
         value: /config/registration.json
     volumeMounts:

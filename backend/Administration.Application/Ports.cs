@@ -10,7 +10,7 @@ public interface IProviderClient
 }
 
 public sealed record Intent(Guid RequestId, string Subject, string Instance, string Resource,
-    string Action, string Target, string Revision, string ManifestDigest, string Reason);
+    string Action, string Target, string Revision, string ManifestDigest, string Reason, string? ValuesDigest = null);
 
 public interface IJournal
 {

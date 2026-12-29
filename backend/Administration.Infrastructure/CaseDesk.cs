@@ -1,0 +1,282 @@
+using System.Net.Mail;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Administration.Application;
+using Administration.Domain;
+using Microsoft.EntityFrameworkCore;
+
+namespace Administration.Infrastructure;
+
+public sealed record CasePage(CaseView[] Items, string? NextCursor);
+public sealed record Viewer(string? Subject, string? Key, bool Staff = false);
+
+public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProvider clock, IJournal audit, TeamOwnership ownership)
+{
+    private DateTime Now => clock.GetUtcNow().UtcDateTime;
+    private IQueryable<SupportCase> Loaded => db.Cases.Include(c => c.History).Include(c => c.Clocks).AsSplitQuery();
+    private static string Hash(object data) => Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(data)));
+    private static bool KeyMatches(string? value, string? digest) =>
+        value is { Length: 64 } && digest != null && CryptographicOperations.FixedTimeEquals(
+            Encoding.ASCII.GetBytes(Hash(value)), Encoding.ASCII.GetBytes(digest));
+    private bool Custody(SupportCase c, Viewer v) => v.Staff && settings.Queue(c.Instance).Custodians.Contains(v.Subject);
+    private static bool Owner(SupportCase c, Viewer v) => !v.Staff && c.Owner != null && c.Applicant != v.Subject &&
+        (c.Owner == v.Subject || c.Owner.StartsWith("workspace/", StringComparison.Ordinal));
+    private CaseView View(SupportCase c, Viewer v) => c.View(v.Subject, v.Staff, Custody(c, v), Now, Owner(c, v));
+
+    private IQueryable<SupportCase> Scoped(Viewer viewer, bool receipt, string? verifiedTeam = null)
+    {
+        if (viewer.Staff)
+        {
+            var ordinary = settings.Queues.Where(q => q.Reviewers.Contains(viewer.Subject)).Select(q => q.Id).ToArray();
+            var specialist = settings.Queues.Where(q => q.Specialists.Contains(viewer.Subject)).Select(q => q.Id).ToArray();
+            if (ordinary.Length == 0) throw new Rejection(403, "no-queue", "No support queues are assigned.");
+            return Loaded.Where(c => ordinary.Contains(c.Instance) && c.Owner != viewer.Subject && c.Applicant != viewer.Subject &&
+                (specialist.Contains(c.Instance) || !c.Clocks.Any(k => k.Category != "report" &&
+                    k.Category != "other" && k.Category != "bug" && k.Category != "appeal")));
+        }
+        var queues = settings.Queues.Select(q => q.Id).ToArray();
+        var active = Loaded.Where(c => c.RedactedAt == null && queues.Contains(c.Instance));
+        if (receipt && viewer.Key != null) return active.Where(c => c.AccessHash != null);
+        if (viewer.Subject == null) throw Rejection.Unavailable();
+        return active.Where(c => c.Applicant == viewer.Subject ||
+            (c.Owner == viewer.Subject && !c.Owner.StartsWith("workspace/") ||
+                verifiedTeam != null && c.Owner == verifiedTeam) && (c.Restriction == true || c.Appealed));
+    }
+
+    private async Task<SupportCase> Find(Guid id, Viewer v, CancellationToken ct)
+    {
+        var ticket = await Scoped(v, true).SingleOrDefaultAsync(c => c.Id == id, ct);
+        if (ticket == null && !v.Staff && v.Subject != null && v.Key == null && settings.Ownership != null)
+        {
+            var queues = settings.Queues.Select(q => q.Id).ToArray();
+            var team = await db.Cases.Where(c => c.Id == id && queues.Contains(c.Instance) &&
+                c.RedactedAt == null && (c.Restriction == true || c.Appealed) &&
+                c.Owner != null && c.Owner.StartsWith("workspace/")).Select(c => c.Owner).SingleOrDefaultAsync(ct);
+            if (team != null && await ownership.Owns(v.Subject, team["workspace/".Length..], ct))
+                ticket = await Scoped(v, true, team).SingleOrDefaultAsync(c => c.Id == id, ct);
+        }
+        if (ticket == null || !v.Staff && v.Key != null && !KeyMatches(v.Key, ticket.AccessHash)) throw Rejection.Unavailable();
+        return ticket;
+    }
+
+    public async Task<CaseView> Read(Guid id, Viewer viewer, CancellationToken ct)
+    {
+        var ticket = await Find(id, viewer, ct);
+        if (viewer.Staff) await audit.Read(viewer.Subject!, ticket.Instance, $"case/{id:D}", ct);
+        return View(ticket, viewer);
+    }
+
+    public async Task<CasePage> List(Viewer viewer, string? instance, string? status, string? cursor, CancellationToken ct)
+    {
+        var query = Scoped(viewer, false).AsNoTracking();
+        if (!string.IsNullOrEmpty(instance)) query = query.Where(c => c.Instance == instance);
+        if (!string.IsNullOrEmpty(status)) query = query.Where(c => c.Status == status);
+        var offset = 0;
+        if (cursor != null && (!int.TryParse(cursor, out offset) || offset is < 0 or > 1000000)) throw Rejection.Invalid();
+        var page = await query.OrderBy(c => c.DueAt == null).ThenBy(c => c.DueAt)
+            .ThenByDescending(c => c.ReceivedAt).ThenBy(c => c.Id).Skip(offset).Take(101).ToListAsync(ct);
+        if (viewer.Staff)
+            foreach (var group in page.Take(100).GroupBy(c => c.Instance))
+                await audit.Read(viewer.Subject!, group.Key, "case-list", ct);
+        return new(page.Take(100).Select(c => View(c, viewer)).ToArray(), page.Count > 100 ? (offset + 100).ToString() : null);
+    }
+
+    private static void Record(SupportCase c, Guid request, string fingerprint, string? subject, bool staff,
+        string action, string audience, string message, DateTime now) => c.History.Add(new CaseEntry
+    {
+        RequestId = request, CaseId = c.Id, Revision = c.Revision, Fingerprint = fingerprint, Subject = subject,
+        Staff = staff, Action = action, Audience = audience, Message = message, At = now
+    });
+
+    private void Notify(SupportCase c, string topic) => db.Notices.Add(new WorkNotice
+    {
+        CaseId = c.Id, Instance = c.Instance, Revision = c.Revision, CreatedAt = Now, Topic = topic
+    });
+
+    // Multiprocess serialization for simultaneous duplicates, the per-person quota and per-instance cursor.
+    private async Task Lock(string key, CancellationToken ct)
+    {
+        if (db.Database.IsNpgsql())
+            await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtextextended({key}, 0))", ct);
+    }
+
+    private async Task<Guid?> Replay(Guid request, string fingerprint, CancellationToken ct)
+    {
+        await Lock("request/" + request, ct);
+        var entry = await db.Entries.SingleOrDefaultAsync(e => e.RequestId == request, ct);
+        if (entry != null && entry.Fingerprint != fingerprint) throw SupportCase.Stale();
+        if (entry != null) return entry.CaseId;
+        var duplicate = await db.Duplicates.SingleOrDefaultAsync(e => e.RequestId == request, ct);
+        if (duplicate != null && duplicate.Fingerprint != fingerprint) throw SupportCase.Stale();
+        return duplicate?.CaseId;
+    }
+
+    private async Task Save(CancellationToken ct)
+    {
+        try { await db.SaveChangesAsync(ct); }
+        catch (DbUpdateConcurrencyException) { throw SupportCase.Stale(); }
+        catch (DbUpdateException error) when (error.InnerException is Npgsql.PostgresException { SqlState: "23505" })
+        { throw SupportCase.Stale(); }
+    }
+
+    public async Task<CaseView> Open(Intake input, string? subject, CancellationToken ct, bool productBug = false)
+    {
+        _ = settings.Queue(input.Instance);
+        if (input.RequestId == Guid.Empty || input.AccessKey is not { Length: 64 } ||
+            !input.AccessKey.All(char.IsAsciiHexDigit) || !Protocol.Text(input.Details, productBug ? 4000 : 2000) ||
+            !Protocol.Text(input.Reference ?? "", 500, true) || input.Categories is { Length: > 9 } ||
+            !string.IsNullOrEmpty(input.Contact) && (!Protocol.Text(input.Contact, 254) ||
+                !MailAddress.TryCreate(input.Contact, out var email) || email.Address != input.Contact))
+            throw Rejection.Invalid();
+        var hash = Hash(new { input, subject });
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        if (await Replay(input.RequestId, hash, ct) is { } prior)
+            return await Read(prior, new Viewer(subject, subject == null ? input.AccessKey : null), ct);
+        var now = Now;
+        var ticket = new SupportCase
+        {
+            Instance = input.Instance, Kind = input.Kind, Reference = input.Reference ?? "", Contact = input.Contact,
+            Applicant = subject, AccessHash = subject == null ? Hash(input.AccessKey) : null,
+            ReceivedAt = now, Representative = input.Representative
+        };
+        ticket.Route((input.Categories ?? []).Prepend(input.Kind), now);
+        Record(ticket, input.RequestId, hash, subject, false, "submit", "applicant", input.Details, now);
+        db.Cases.Add(ticket);
+        Notify(ticket, ticket.Priority);
+        await Save(ct);
+        await transaction.CommitAsync(ct);
+        return View(ticket, new Viewer(subject, null));
+    }
+
+    private IQueryable<ItemDecision> ItemHistory(SupportCase c) => db.Decisions.Where(d =>
+        d.Instance == c.Instance && d.Kind == c.ItemKind && d.ItemId == c.ItemId).OrderByDescending(d => d.Position);
+
+    private async Task Decide(SupportCase c, bool hidden, bool temporary, CancellationToken ct)
+    {
+        // A reversal clears only its own ground. The consumer receives the effective state,
+        // including other legally separate notices, never an instruction to undo those.
+        if (!hidden)
+            hidden = await db.Cases.AnyAsync(other => other.Id != c.Id && other.Instance == c.Instance &&
+                other.ItemKind == c.ItemKind && other.ItemId == c.ItemId && other.Restriction == true, ct);
+        var head = await db.Heads.SingleOrDefaultAsync(h => h.Instance == c.Instance, ct);
+        if (head == null)
+        {
+            head = new DecisionHead { Instance = c.Instance };
+            db.Heads.Add(head);
+        }
+        db.Decisions.Add(new ItemDecision
+        {
+            Instance = c.Instance, Position = ++head.Position, CaseId = c.Id, Kind = c.ItemKind!, ItemId = c.ItemId!,
+            Version = c.ItemVersion!, Hidden = hidden, Temporary = temporary, At = Now
+        });
+        Notify(c, "visibility");
+    }
+
+    public async Task<CaseView> Act(Guid id, Viewer viewer, CaseAction request, CancellationToken ct)
+    {
+        if (request.RequestId == Guid.Empty || !Protocol.Text(request.Message, 2000)) throw Rejection.Invalid();
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        var hash = Hash(new { id, request, viewer.Subject, viewer.Staff });
+        var prior = await Replay(request.RequestId, hash, ct);
+        var ticket = await Find(id, viewer, ct);
+        if (prior != null) return View(ticket, viewer);
+        var owner = Owner(ticket, viewer);
+        var now = Now;
+        ticket.Act(request, viewer.Subject, viewer.Staff, Custody(ticket, viewer), now, owner);
+        var decision = request.Action is "restrict" or "restore" or "uphold" or "overturn";
+        if (decision && ticket.ItemId != null)
+        {
+            await Lock("decisions/" + ticket.Instance, ct);
+            if (!ticket.Appealed && ticket.Kind == "report" && await db.Cases.AnyAsync(c => c.Instance == ticket.Instance && c.ItemKind == ticket.ItemKind &&
+                    c.ItemId == ticket.ItemId && c.ItemVersion != ticket.ItemVersion && c.ReceivedAt > ticket.ReceivedAt, ct))
+                throw SupportCase.Stale();
+            await Decide(ticket, ticket.Restriction!.Value, false, ct);
+            // A single item decision resolves matching ordinary reports. Keep legal submissions independent.
+            var related = ticket.Kind != "report" || ticket.Appealed ? [] : await Loaded.Where(c => c.Id != ticket.Id && c.Instance == ticket.Instance &&
+                c.ItemKind == ticket.ItemKind && c.ItemId == ticket.ItemId && c.ItemVersion == ticket.ItemVersion &&
+                c.Kind == "report" && c.Status != "closed" && !c.Appealed).ToListAsync(ct);
+            foreach (var sibling in related)
+            {
+                sibling.Status = "closed";
+                sibling.DueAt = null;
+                sibling.ClosedAt = now;
+                sibling.DecidedBy = viewer.Subject;
+                sibling.Revision++;
+                foreach (var deadline in sibling.Clocks) deadline.ClosedAt = now;
+                Record(sibling, Guid.NewGuid(), hash, viewer.Subject, true, "linked-decision", "applicant",
+                    "The reported item was reviewed.", now);
+                Notify(sibling, "response");
+            }
+        }
+        var audience = request.Action switch
+        {
+            "note" or "hold" or "release" or "assign" or "escalate" or "verify" => "internal",
+            _ when owner || (decision || ticket.Appealed) && ticket.ItemId != null => "owner",
+            _ => "applicant"
+        };
+        Record(ticket, request.RequestId, hash, viewer.Subject, viewer.Staff, request.Action, audience, request.Message, now);
+        if (audience != "internal") Notify(ticket, viewer.Staff ? "response" : request.Action);
+        if (request.Action == "escalate") Notify(ticket, "urgent");
+        await Save(ct);
+        await transaction.CommitAsync(ct);
+        return View(ticket, viewer);
+    }
+
+    // The product authenticates the reporter and checks that they can see this version and do not own its workspace.
+    public async Task<Guid> Report(CaseQueue queue, ProductNotice input, CancellationToken ct)
+    {
+        if (input.RequestId == Guid.Empty || !input.MembershipChecked || !queue.ItemKinds.Contains(input.Kind) ||
+            !Protocol.Text(input.Reporter, 255) || !Protocol.Text(input.Author, 255) || input.Reporter == input.Author ||
+            !Protocol.Text(input.ItemId, 64) || !Protocol.Text(input.Version, 128) ||
+            !Protocol.Text(input.Reason ?? "", 1000, true) || !Protocol.Text(input.Summary ?? "", 500, true) ||
+            input.Category is not ("spam" or "harassment" or "unsafe" or "illegal" or "copyright" or "impersonation" or "malware" or "other"))
+            throw Rejection.Invalid();
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        var fingerprint = Hash(new { queue.Id, input });
+        if (await Replay(input.RequestId, fingerprint, ct) is { } prior) return prior;
+        await Lock("reporter/" + input.Reporter, ct);
+        await Lock("decisions/" + queue.Id, ct);
+        var now = Now;
+        var same = db.Cases.Where(c => c.Instance == queue.Id && c.ItemKind == input.Kind &&
+            c.ItemId == input.ItemId && c.ItemVersion == input.Version);
+        if (input.Category != "copyright")
+        {
+            var duplicate = await same.FirstOrDefaultAsync(c => c.Applicant == input.Reporter && c.Status != "closed" && c.Kind == "report", ct);
+            if (duplicate != null)
+            {
+                db.Duplicates.Add(new DuplicateReport { RequestId = input.RequestId, CaseId = duplicate.Id, Fingerprint = fingerprint });
+                await Save(ct);
+                await transaction.CommitAsync(ct);
+                return duplicate.Id;
+            }
+            var since = now.AddDays(-1);
+            if (await db.Cases.CountAsync(c => c.ItemId != null && c.Applicant == input.Reporter &&
+                    c.ReceivedAt > since && c.Kind == "report", ct) >= 20)
+                throw new Rejection(429, "report-limit", "Use Support for an urgent or legal matter.");
+        }
+        var ticket = new SupportCase
+        {
+            Instance = queue.Id, Kind = input.Category == "copyright" ? "copyright" : "report", ItemId = input.ItemId,
+            ItemVersion = input.Version, ItemKind = input.Kind, Owner = input.Author, Applicant = input.Reporter,
+            Reference = input.Kind + "/" + input.ItemId, ReceivedAt = now
+        };
+        ticket.Route([ticket.Kind], now);
+        if (input.Category is "unsafe" or "illegal" or "malware") ticket.Priority = "urgent";
+        Record(ticket, input.RequestId, fingerprint, input.Reporter, false, "report", "applicant",
+            input.Category + " " + input.Reason + "\n" + input.Summary, now);
+        db.Cases.Add(ticket);
+        if (ticket.Kind == "report" && input.Kind is not ("profile" or "agent") &&
+            await same.Where(c => c.Status != "closed" && c.Kind == "report").Select(c => c.Applicant).Distinct().CountAsync(ct) >= 2 &&
+            !await ItemHistory(ticket).AnyAsync(d => d.Version == input.Version, ct) &&
+            !await ItemHistory(ticket).Select(d => d.Hidden).FirstOrDefaultAsync(ct))
+        {
+            ticket.Priority = "urgent";
+            await Decide(ticket, true, true, ct);
+        }
+        Notify(ticket, ticket.Priority);
+        await Save(ct);
+        await transaction.CommitAsync(ct);
+        return ticket.Id;
+    }
+}

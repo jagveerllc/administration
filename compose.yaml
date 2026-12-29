@@ -6,7 +6,8 @@ x-console: &console
   cap_drop: [ALL]
   security_opt: [no-new-privileges:true]
   tmpfs: [/tmp]
-  environment:
+  environment: &runtime
+    ADMINISTRATION_SURFACE: operator
     ADMINISTRATION_CONFIG: /run/secrets/registration
     ConnectionStrings__Administration: "Host=database;Database=administration;Username=administration;Password=${POSTGRES_PASSWORD:?Set a random hex password in .env}"
   secrets: [registration]
@@ -40,7 +41,24 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+  support:
+    <<: *console
+    profiles: [support]
+    restart: unless-stopped
+    environment:
+      <<: *runtime
+      ADMINISTRATION_SURFACE: support
+    secrets:
+      - source: support
+        target: registration
+    ports: ["127.0.0.1:5291:8080"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
 secrets:
+  support:
+    file: ./secrets/support.json
   registration:
     file: ./secrets/registration.json
 volumes:

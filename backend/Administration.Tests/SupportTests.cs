@@ -1,0 +1,134 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text.Json;
+using Administration.Domain;
+using Administration.Infrastructure;
+using Microsoft.EntityFrameworkCore;
+
+namespace Administration.Tests;
+
+public sealed class SupportTests
+{
+    private const string Public = "/api/support/cases";
+    private const string Cases = "/api/cases";
+    private static Intake Request(string queue, string kind = "privacy") =>
+        new(queue, kind, "account", "Can I correct my profile?", "member@example.test", false,
+            Guid.NewGuid(), Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32)));
+    private static async Task<CaseView> Case(HttpResponseMessage response)
+    {
+        response.EnsureSuccessStatusCode();
+        return (await response.Content.ReadFromJsonAsync<CaseView>())!;
+    }
+
+    [Fact]
+    public async Task Guest_receipts_cannot_read_other_cases_or_private_routes()
+    {
+        await using var app = new ConsoleFactory { UseCases = true, Public = true };
+        var guest = app.Connect(null);
+        var request = Request(app.Queue) with { Categories = ["threat", "copyright"] };
+        var result = await Case(await guest.PostAsJsonAsync(Public, request));
+        var again = await Case(await guest.PostAsJsonAsync(Public, request));
+        Assert.Equal(result.Id, again.Id);
+        Assert.Equal(3, result.Categories.Length);
+        Assert.Null(result.Contact);
+        Assert.Equal(HttpStatusCode.Conflict, (await guest.PostAsJsonAsync(Public, request with { Kind = "bug" })).StatusCode);
+        var path = Public + "/" + result.Id;
+        foreach (var denied in new[] { path, Cases, "/api/instances", "/api/config", "/internal/support/v1/north/decisions?after=0" })
+            Assert.Equal(HttpStatusCode.NotFound, (await guest.GetAsync(denied)).StatusCode);
+        guest.DefaultRequestHeaders.Add("X-Case-Key", request.AccessKey);
+        Assert.Equal(result.Id, (await Case(await guest.GetAsync(path))).Id);
+        var other = await Case(await guest.PostAsJsonAsync(Public, Request(app.Queue)));
+        Assert.Equal(HttpStatusCode.NotFound, (await guest.GetAsync(Public + "/" + other.Id)).StatusCode);
+        var forged = new CaseAction(Guid.NewGuid(), 1, "restrict", "Cannot decide on a public route");
+        Assert.Equal(HttpStatusCode.Forbidden, (await guest.PostAsJsonAsync(path + "/messages", forged)).StatusCode);
+        var reply = forged with { Action = "reply" };
+        Assert.Equal(2, (await Case(await guest.PostAsJsonAsync(path + "/messages", reply))).Revision);
+        Assert.Equal(2, (await Case(await guest.PostAsJsonAsync(path + "/messages", reply))).Revision);
+        await using var db = app.Database();
+        Assert.Equal(1, await db.Notices.CountAsync(n => n.CaseId == result.Id && n.Topic == "urgent"));
+    }
+
+    [Fact]
+    public async Task Member_history_requires_separate_client_and_subject()
+    {
+        await using var app = new ConsoleFactory { UseCases = true, Public = true };
+        var member = app.Connect("member", "support-api", "support");
+        var result = await Case(await member.PostAsJsonAsync(Public, Request(app.Queue)));
+        var path = Public + "/" + result.Id;
+        Assert.Equal(HttpStatusCode.Unauthorized, (await app.Connect().GetAsync(path)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await app.Connect("member", "support-api").GetAsync(path)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await app.Connect("another", "support-api", "support").GetAsync(path)).StatusCode);
+        Assert.Equal(result.Id, (await Case(await member.GetAsync(path))).Id);
+    }
+
+    [Fact]
+    public async Task Restricted_queue_holds_private_notes_and_appeal_independence()
+    {
+        var queue = "review-" + Guid.NewGuid().ToString("N");
+        await using var app = new ConsoleFactory { UseCases = true, Queue = queue };
+        var reviewer = app.Connect("reviewer");
+        var deputy = app.Connect("deputy");
+        var request = Request(queue);
+        Guid id;
+        await using (var db = app.Database())
+        {
+            var c = new SupportCase { Instance = queue, Kind = "privacy", Reference = "review", ReceivedAt = DateTime.UtcNow };
+            c.Route(["privacy"], c.ReceivedAt);
+            db.Add(c);
+            await db.SaveChangesAsync();
+            id = c.Id;
+        }
+        var path = Cases + "/" + id;
+        Assert.Equal(HttpStatusCode.NotFound, (await reviewer.GetAsync(Public + "/" + id)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await app.Connect("reader").GetAsync(path)).StatusCode);
+        var current = await Case(await reviewer.GetAsync(path));
+        Assert.DoesNotContain("resolve", current.Actions);
+        Assert.DoesNotContain("hold", (await Case(await deputy.GetAsync(path))).Actions);
+        async Task<CaseView> Update(HttpClient staff, string action) =>
+            await Case(await staff.PostAsJsonAsync(path + "/actions", new CaseAction(Guid.NewGuid(), current.Revision, action, "Decision details")));
+        current = await Update(reviewer, "hold");
+        Assert.True(current.Held);
+        current = await Update(reviewer, "note");
+        current = await Update(reviewer, "verify");
+        current = await Update(reviewer, "resolve");
+        Assert.Equal("closed", current.Status);
+        await using (var db = app.Database())
+        {
+            var c = await db.Cases.Include(x => x.History).Include(x => x.Clocks).SingleAsync(x => x.Id == id);
+            Assert.Single(c.View(null, false, false, DateTime.UtcNow).Messages);
+            c.Act(new(Guid.NewGuid(), c.Revision, "appeal", "Please review"), null, false, false, DateTime.UtcNow, false);
+            await db.SaveChangesAsync();
+        }
+        current = await Case(await reviewer.GetAsync(path));
+        Assert.Empty(current.Actions);
+        current = await Update(deputy, "overturn");
+        Assert.Equal("closed", current.Status);
+        Assert.True(current.Held);
+    }
+
+    [Fact]
+    public async Task Only_attested_reports_trigger_visibility_and_scoped_decision_receipts()
+    {
+        var queue = "reports-" + Guid.NewGuid().ToString("N");
+        await using var app = new ConsoleFactory { UseCases = true, Queue = queue };
+        var machine = app.Connect(null);
+        var path = "/internal/support/v1/" + queue;
+        var notice = new ProductNotice(Guid.NewGuid(), "guest", "spam", "Fake notice", "notice", "42", "v1", "author", true, null);
+        Task<HttpResponseMessage> Report(ProductNotice input) => machine.PostAsJsonAsync(path + "/reports", input);
+        Assert.Equal(HttpStatusCode.NotFound, (await Report(notice)).StatusCode);
+        machine.DefaultRequestHeaders.Add("X-Instance-Key", app.MachineKey);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Report(notice with { Reporter = "author" })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Report(notice with { MembershipChecked = false })).StatusCode);
+        foreach (var reporter in new[] { "one", "two", "two", "three" })
+            (await Report(notice with { Reporter = reporter, RequestId = Guid.NewGuid() })).EnsureSuccessStatusCode();
+        var page = await machine.GetFromJsonAsync<JsonElement>(path + "/decisions?after=0");
+        Assert.Equal(1, page.GetProperty("position").GetInt64());
+        Assert.True(page.GetProperty("events")[0].GetProperty("hidden").GetBoolean());
+        Assert.DoesNotContain("Fake notice", page.ToString());
+        var epoch = page.GetProperty("epoch").GetGuid();
+        Assert.Equal(HttpStatusCode.Conflict, (await machine.GetAsync(path + "/decisions?after=1&epoch=" + Guid.NewGuid())).StatusCode);
+        (await machine.PostAsJsonAsync(path + "/acknowledge", new { epoch, position = 1 })).EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.Conflict, (await machine.PostAsJsonAsync(path + "/acknowledge", new { epoch, position = 2 })).StatusCode);
+    }
+}

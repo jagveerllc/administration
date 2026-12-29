@@ -1,0 +1,90 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Administration.Application;
+using Administration.Domain;
+using Administration.Infrastructure;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Administration.Tests;
+
+public sealed class AppealTests
+{
+    private sealed class Accounts : HttpMessageHandler, IHttpClientFactory
+    {
+        public bool IsOwner { get; set; } = true;
+        public int Checks { get; private set; }
+        public HttpClient CreateClient(string name) => new(this, false);
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Assert.Equal("https://membership.example.org/internal/support/v1/directory/owns", request.RequestUri?.AbsoluteUri);
+            Assert.Equal("scope-only", Assert.Single(request.Headers.GetValues("X-Instance-Key")));
+            var payload = await request.Content!.ReadFromJsonAsync<JsonElement>(ct);
+            Assert.Equal(2, payload.EnumerateObject().Count());
+            Assert.Equal("member", payload.GetProperty("subject").GetString());
+            Assert.Equal("team", payload.GetProperty("workspaceId").GetString());
+            Checks++;
+            return new(HttpStatusCode.OK) { Content = JsonContent.Create(new { owner = IsOwner }) };
+        }
+    }
+
+    [Fact]
+    public async Task Reverify_current_owner_and_preserve_independent_restrictions_on_appeal()
+    {
+        var queue = "teams-" + Guid.NewGuid().ToString("N");
+        await using var app = new ConsoleFactory { UseCases = true, Queue = queue };
+        using var reviewer = app.Connect("reviewer");
+        using var deputy = app.Connect("deputy");
+        using var machine = app.Connect(null);
+        machine.DefaultRequestHeaders.Add("X-Instance-Key", app.MachineKey);
+        using var accounts = new Accounts();
+        var settings = new SupportSettings
+        {
+            Queues = [new() { Id = queue }],
+            Ownership = new("https://membership.example.org", "directory", "scope-only")
+        };
+        var member = new Viewer("member", null);
+        var reporter = new Viewer("claimant", null);
+        async Task<CaseView> MemberAction(Guid id, Viewer viewer, CaseAction? action = null)
+        {
+            await using var scope = app.Services.CreateAsyncScope();
+            var services = scope.ServiceProvider;
+            var desk = new CaseDesk(services.GetRequiredService<OperationsDb>(), settings, TimeProvider.System,
+                services.GetRequiredService<IJournal>(), new TeamOwnership(settings, accounts));
+            return action == null ? await desk.Read(id, viewer, default) : await desk.Act(id, viewer, action, default);
+        }
+        async Task<Guid> Report()
+        {
+            var notice = new ProductNotice(Guid.NewGuid(), "claimant", "copyright", "Private complaint", "notice",
+                "42", "v1", "workspace/team", true, null);
+            var result = await machine.PostAsJsonAsync($"/internal/support/v1/{queue}/reports", notice);
+            result.EnsureSuccessStatusCode();
+            return (await result.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        }
+        Task<HttpResponseMessage> Staff(HttpClient user, Guid id, int revision, string action) =>
+            user.PostAsJsonAsync($"/api/cases/{id}/actions", new CaseAction(Guid.NewGuid(), revision, action, "Decision for the owner"));
+        var first = await Report();
+        var second = await Report();
+        Assert.NotEqual(first, second);
+        await Assert.ThrowsAsync<Rejection>(() => MemberAction(first, member));
+        (await Staff(reviewer, first, 1, "restrict")).EnsureSuccessStatusCode();
+        (await Staff(reviewer, second, 1, "restrict")).EnsureSuccessStatusCode();
+        var view = await MemberAction(first, member);
+        Assert.Equal("Decision for the owner", Assert.Single(view.Messages).Message);
+        var appeal = new CaseAction(Guid.NewGuid(), view.Revision, "appeal", "Private defense");
+        accounts.IsOwner = false;
+        await Assert.ThrowsAsync<Rejection>(() => MemberAction(first, member, appeal));
+        accounts.IsOwner = true;
+        var requested = await MemberAction(first, member, appeal);
+        Assert.Equal(3, accounts.Checks);
+        Assert.DoesNotContain((await MemberAction(first, reporter)).Messages, m => m.Message.Contains("Private defense"));
+        Assert.Equal(HttpStatusCode.Forbidden, (await Staff(reviewer, first, requested.Revision, "overturn")).StatusCode);
+        (await Staff(deputy, first, requested.Revision, "overturn")).EnsureSuccessStatusCode();
+        var remaining = await MemberAction(second, member, appeal with { RequestId = Guid.NewGuid() });
+        (await Staff(deputy, second, remaining.Revision, "overturn")).EnsureSuccessStatusCode();
+        await using var db = app.Database();
+        var events = await db.Decisions.Where(d => d.Instance == queue).OrderBy(d => d.Position).Select(d => d.Hidden).ToListAsync();
+        Assert.Equal([true, true, true, false], events);
+    }
+}

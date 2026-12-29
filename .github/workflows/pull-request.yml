@@ -48,7 +48,9 @@ jobs:
           npm run lint
           npm run typecheck
           npm test -- --watch=false
+          npm run test:support -- --watch=false
           npm run build
+          npm run build:support
       - name: Check self-host packaging
         run: |
           POSTGRES_PASSWORD=ephemeral docker compose config -q

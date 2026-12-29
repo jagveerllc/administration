@@ -1,4 +1,6 @@
 using System.Text.RegularExpressions;
+using System.Text.Json.Serialization;
+using System.Globalization;
 
 namespace Administration.Domain;
 
@@ -7,10 +9,13 @@ public sealed record InstanceSummary(string Id, string Name);
 public sealed record Manifest(int Version, string InstanceId, Resource[] Resources);
 public sealed record Resource(string Id, string Label, string Description, Column[] Columns, Operation[] Actions);
 public sealed record Column(string Key, string Label);
-public sealed record Operation(string Id, string Label, string Description, bool RequiresReason);
+public sealed record FieldSpec(string Key, string Label, string Type, bool Required, int MaxLength);
+public sealed record Operation(string Id, string Label, string Description, bool RequiresReason,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FieldSpec[]? Fields = null);
 public sealed record Item(string Id, string Revision, Dictionary<string, string> Values, string[] Actions);
 public sealed record ItemPage(Item[] Items, string? NextCursor);
-public sealed record Change(string ItemId, string Revision, string Reason, Guid RequestId);
+public sealed record Change(string ItemId, string Revision, string Reason, Guid RequestId,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Dictionary<string, string>? Values = null);
 public sealed record Receipt(Guid RequestId, string Status, string Message, string Revision);
 
 public sealed class Rejection(int status, string code, string detail) : Exception(detail)
@@ -43,6 +48,28 @@ public static partial class Protocol
         values is { Length: > 0 } && values.Length <= maximum && !values.Any(v => v == null) &&
         values.Select(key).Distinct(StringComparer.Ordinal).Count() == values.Length;
 
+    public static bool Accepts(this Operation op, Dictionary<string, string>? values)
+    {
+        if (op.Fields == null) return values == null;
+        if (values == null || values.Count != op.Fields.Length) return false;
+        foreach (var field in op.Fields)
+        {
+            if (!values.TryGetValue(field.Key, out var value) || !Text(value, field.MaxLength, !field.Required))
+                return false;
+            if (field.Type == "datetime" && value.Length != 0 && !DateTimeOffset.TryParseExact(value,
+                    ["yyyy-MM-dd'T'HH:mm:ss'Z'", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFF'Z'"],
+                    CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out _))
+                return false;
+        }
+        return true;
+    }
+
+    private static bool ValidFields(FieldSpec[]? fields) => fields == null ||
+        ValidSet(fields, 12, f => f.Key) && fields.All(f => f.Key != null && Field().IsMatch(f.Key) &&
+            f.Key is not ("prototype" or "constructor") && Text(f.Label, 100) &&
+            f.Type is "text" or "textarea" or "datetime" && f.MaxLength is >= 1 and <= 2000 &&
+            (f.Type != "datetime" || f.MaxLength == 35)) && fields.Sum(f => f.MaxLength) <= 4000;
+
     public static void Validate(this Manifest manifest, string instance)
     {
         if (manifest.Version != 1 || manifest.InstanceId != instance ||
@@ -54,7 +81,7 @@ public static partial class Protocol
                 !ValidSet(r.Columns, 12, c => c.Key) ||
                 r.Columns.Any(c => c.Key == null || !Field().IsMatch(c.Key) || c.Key is "prototype" or "constructor" || !Text(c.Label, 100)) ||
                 !ValidSet(r.Actions, 16, a => a.Id) ||
-                r.Actions.Any(a => !Id(a.Id) || a.Id == "read" || !Text(a.Label, 100) || !Text(a.Description, 500, true)))
+                r.Actions.Any(a => !Id(a.Id) || a.Id == "read" || !ValidFields(a.Fields) || !Text(a.Label, 100) || !Text(a.Description, 500, true)))
                 throw Rejection.BadResponse();
         }
     }

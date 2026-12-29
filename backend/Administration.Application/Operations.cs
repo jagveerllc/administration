@@ -14,7 +14,7 @@ public sealed class ListInstances(Registration registry) : IRequestHandler<Insta
 }
 
 public sealed record ApprovedManifest(int Version, string InstanceId, Resource[] Resources, string ManifestSha256);
-public sealed record ReviewedChange(string ItemId, string Revision, string Reason, Guid RequestId, string ManifestSha256);
+public sealed record ReviewedChange(string ItemId, string Revision, string Reason, Guid RequestId, string ManifestSha256, Dictionary<string, string>? Values = null);
 public sealed record Discover(Actor Actor, string Instance) : IRequest<ApprovedManifest>;
 public sealed record Search(Actor Actor, string Instance, string Resource, string? Query, string? Cursor) : IRequest<ItemPage>;
 public sealed record Execute(Actor Actor, string Instance, string Resource, string Action, ReviewedChange Change) : IRequest<Receipt>;
@@ -82,12 +82,14 @@ public sealed class Operations(Registration registry, IProviderClient client, IJ
             throw new Rejection(403, "recent-sign-in-required", "Sign in again before making this change.");
         var resource = await RequireResource(provider, grant, request.Resource, ct);
         var operation = resource.Actions.SingleOrDefault(a => a.Id == request.Action) ?? throw Rejection.Unavailable();
-        var change = new Change(review.ItemId, review.Revision, review.Reason, review.RequestId);
-        if (!(await validator.ValidateAsync(change, ct)).IsValid ||
+        var change = new Change(review.ItemId, review.Revision, review.Reason, review.RequestId, review.Values);
+        if (!operation.Accepts(review.Values) || !(await validator.ValidateAsync(change, ct)).IsValid ||
             (operation.RequiresReason && string.IsNullOrWhiteSpace(change.Reason)))
             throw Rejection.Invalid();
         var intent = new Intent(change.RequestId, grant.Subject, provider.Id, resource.Id, operation.Id,
-            change.ItemId, change.Revision, provider.ManifestSha256, change.Reason);
+            change.ItemId, change.Revision, provider.ManifestSha256, change.Reason,
+            change.Values == null ? null : Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
+                System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(change.Values))));
         if (await journal.Begin(intent, ct) is { } prior) return prior;
 
         // Once sent, a browser disconnect cannot safely cancel the operation. Bound the provider call

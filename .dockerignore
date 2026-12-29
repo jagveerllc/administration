@@ -16,3 +16,5 @@ backend/Administration.Tests
 !spa/administrator/angular.json
 !spa/administrator/src/**
 !spa/administrator/public/**
+!spa/administrator/shared/**
+!spa/administrator/support/**

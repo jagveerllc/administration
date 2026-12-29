@@ -25,6 +25,31 @@ if (Environment.GetEnvironmentVariable("ADMINISTRATION_CONFIG") is { Length: > 0
 var settings = builder.Configuration.GetRequiredSection("Administration").Get<Registration>(o => o.ErrorOnUnknownConfiguration = true)
     ?? throw new InvalidOperationException("Administration configuration is required.");
 settings.Validate(builder.Environment.IsDevelopment());
+var support = builder.Configuration.GetSection("Support").Get<SupportSettings>(o => o.ErrorOnUnknownConfiguration = true) ?? new();
+support.Validate(settings);
+var surface = Environment.GetEnvironmentVariable("ADMINISTRATION_SURFACE");
+if (surface != null && surface != (support.Public ? "support" : "operator"))
+    throw new InvalidOperationException("Registration does not match the selected surface.");
+builder.Services.AddSingleton(support);
+builder.Services.AddScoped<CaseDesk>();
+builder.Services.AddScoped<TeamOwnership>();
+builder.Services.AddHttpClient("support-ownership", http =>
+{
+    http.Timeout = TimeSpan.FromSeconds(4);
+    http.MaxResponseContentBufferSize = 1024;
+}).RemoveAllLoggers().ConfigurePrimaryHttpMessageHandler(() =>
+    new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, UseProxy = false });
+if (support.Enabled && !support.Public)
+{
+    builder.Services.AddSingleton<CaseMaintenance>();
+    builder.Services.AddHostedService<CaseWorker>();
+    builder.Services.AddHttpClient("support-dispatch", http =>
+    {
+        http.Timeout = TimeSpan.FromSeconds(5);
+        http.MaxResponseContentBufferSize = 16384;
+    }).RemoveAllLoggers().ConfigurePrimaryHttpMessageHandler(() =>
+        new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, UseProxy = false });
+}
 var connection = builder.Configuration.GetConnectionString("Administration");
 if (string.IsNullOrWhiteSpace(connection)) throw new InvalidOperationException("ConnectionStrings:Administration is required.");
 
@@ -63,7 +88,7 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
     };
     o.TokenValidationParameters = new TokenValidationParameters
     {
-        ValidateIssuer = true, ValidIssuer = settings.Authority, ValidateAudience = true, ValidAudience = settings.Audience,
+        ValidateIssuer = true, ValidIssuer = settings.Authority, ValidateAudience = true, ValidAudience = support.Public ? support.MemberAudience : settings.Audience,
         IgnoreTrailingSlashWhenValidatingAudience = false,
         ValidateLifetime = true, RequireSignedTokens = true, ValidateIssuerSigningKey = true,
         ClockSkew = TimeSpan.FromSeconds(15), ValidAlgorithms = [SecurityAlgorithms.RsaSha256]
@@ -73,15 +98,18 @@ builder.Services.AddAuthorizationBuilder().AddPolicy("operator", p => p.RequireA
     .RequireClaim("azp", settings.ClientId)
     .RequireClaim("acr", settings.RequiredAcr)
     .RequireAssertion(c => c.User.FindFirstValue("sub") is { Length: > 0 and <= 255 } subject &&
-        settings.Providers.Any(provider => provider.Access(subject) != null)));
+        (support.Staff(subject) || settings.Providers.Any(provider => provider.Access(subject) != null))));
 builder.Services.AddRateLimiter(o =>
 {
     o.RejectionStatusCode = 429;
+    o.AddPolicy("intake", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 120, Window = TimeSpan.FromMinutes(1) }));
     o.AddPolicy("operator", context => RateLimitPartition.GetFixedWindowLimiter(
         context.User.FindFirstValue("sub") ?? "anonymous",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 120, Window = TimeSpan.FromMinutes(1) }));
 });
-builder.WebHost.ConfigureKestrel(o => o.Limits.MaxRequestBodySize = 8192);
+builder.WebHost.ConfigureKestrel(o => o.Limits.MaxRequestBodySize = 32768);
 builder.Services.ConfigureHttpJsonOptions(o =>
 {
     o.SerializerOptions.AllowDuplicateProperties = false;
@@ -113,10 +141,30 @@ app.Use(async (context, next) =>
             extensions: new Dictionary<string, object?> { ["code"] = e.Code }).ExecuteAsync(context);
     }
 });
-if (Directory.Exists(app.Environment.WebRootPath))
+var publicRoot = Path.Combine(app.Environment.ContentRootPath, "support");
+if (Directory.Exists(support.Public ? publicRoot : app.Environment.WebRootPath))
 {
-    app.UseDefaultFiles();
-    app.UseStaticFiles();
+    if (support.Public)
+    {
+        var index = await File.ReadAllTextAsync(Path.Combine(publicRoot, "index.html"));
+        var fallback = System.Net.WebUtility.HtmlEncode(support.FallbackEmail);
+        var html = index.Replace("{{SUPPORT_EMAIL}}", fallback).Replace("{{ SUPPORT_EMAIL }}", fallback);
+        app.Use(async (context, next) =>
+        {
+            if (context.Request.Path is var path && (path == "/" || path == "/index.html"))
+            {
+                context.Response.ContentType = "text/html; charset=utf-8";
+                await context.Response.WriteAsync(html);
+            }
+            else await next(context);
+        });
+        app.UseStaticFiles(new StaticFileOptions { FileProvider = new Microsoft.Extensions.FileProviders.PhysicalFileProvider(publicRoot) });
+    }
+    else
+    {
+        app.UseDefaultFiles();
+        app.UseStaticFiles();
+    }
 }
 app.UseAuthentication();
 app.UseAuthorization();
@@ -126,24 +174,32 @@ app.MapGet("/health/ready", async (OperationsDb db, CancellationToken ct) =>
 {
     try
     {
-        _ = await db.Commands.AnyAsync(ct);
-        _ = await db.Reads.AnyAsync(ct);
+        if (support.Enabled) _ = await db.Cases.AnyAsync(ct);
+        if (!support.Public)
+        {
+            _ = await db.Commands.AnyAsync(ct);
+            _ = await db.Reads.AnyAsync(ct);
+        }
         return Results.Ok();
     }
     catch (System.Data.Common.DbException) { return Results.StatusCode(503); }
 });
-app.MapGet("/api/config", () => new { settings.Authority, settings.ClientId, settings.RequiredAcr, settings.SourceUrl, settings.SupportUrl });
-var api = app.MapGroup("/api/instances").RequireAuthorization("operator").RequireRateLimiting("operator");
-api.MapGet("", async (ClaimsPrincipal user, ISender sender, CancellationToken ct) =>
-    new { Items = await sender.Send(new Instances(Operator(user)), ct) });
-api.MapGet("/{instance}/manifest", (string instance, ClaimsPrincipal user, ISender sender, CancellationToken ct) =>
-    sender.Send(new Discover(Operator(user), instance), ct));
-api.MapGet("/{instance}/resources/{resource}", (string instance, string resource, string? q, string? cursor,
-    ClaimsPrincipal user, ISender sender, CancellationToken ct) =>
-    sender.Send(new Search(Operator(user), instance, resource, q, cursor), ct));
-api.MapPost("/{instance}/resources/{resource}/actions/{action}", (string instance, string resource, string action,
-    [FromBody] ReviewedChange change, ClaimsPrincipal user, ISender sender, CancellationToken ct) =>
-    sender.Send(new Execute(Operator(user), instance, resource, action, change), ct));
+app.MapSupport(support, settings);
+if (!support.Public)
+{
+    app.MapGet("/api/config", () => new { settings.Authority, settings.ClientId, settings.RequiredAcr, settings.SourceUrl, settings.SupportUrl, CasesEnabled = support.Enabled });
+    var api = app.MapGroup("/api/instances").RequireAuthorization("operator").RequireRateLimiting("operator");
+    api.MapGet("", async (ClaimsPrincipal user, ISender sender, CancellationToken ct) =>
+        new { Items = await sender.Send(new Instances(Operator(user)), ct) });
+    api.MapGet("/{instance}/manifest", (string instance, ClaimsPrincipal user, ISender sender, CancellationToken ct) =>
+        sender.Send(new Discover(Operator(user), instance), ct));
+    api.MapGet("/{instance}/resources/{resource}", (string instance, string resource, string? q, string? cursor,
+        ClaimsPrincipal user, ISender sender, CancellationToken ct) =>
+        sender.Send(new Search(Operator(user), instance, resource, q, cursor), ct));
+    api.MapPost("/{instance}/resources/{resource}/actions/{action}", (string instance, string resource, string action,
+        [FromBody] ReviewedChange change, ClaimsPrincipal user, ISender sender, CancellationToken ct) =>
+        sender.Send(new Execute(Operator(user), instance, resource, action, change), ct));
+}
 await app.RunAsync();
 
 static Actor Operator(ClaimsPrincipal principal)

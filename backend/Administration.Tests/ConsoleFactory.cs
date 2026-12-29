@@ -25,13 +25,40 @@ public sealed class ConsoleFactory : WebApplicationFactory<Program>
     private readonly string? _postgres = Environment.GetEnvironmentVariable("ADMINISTRATION_TEST_POSTGRES");
     internal readonly BulletinProvider Provider = new();
 
+    public bool UseCases { get; init; }
+    public bool Public { get; init; }
+    public string Queue { get; init; } = "north";
+    public string MachineKey { get; } = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
         builder.UseSetting("ConnectionStrings:Administration", _postgres ?? "Host=unused;Database=unused");
         builder.UseSetting("Administration:SourceUrl", "https://source.example.test/v1");
         builder.UseSetting("Administration:Authority", Issuer);
-        for (var i = 0; i < 2; i++)
+        if (UseCases)
+        {
+            builder.UseSetting("Support:Enabled", "true");
+            builder.UseSetting("Support:Public", Public.ToString());
+            builder.UseSetting("Support:FallbackEmail", "operator@example.test");
+            builder.UseSetting("Support:MemberClientId", "support");
+            const string prefix = "Support:Queues:0:";
+            builder.UseSetting(prefix + "Id", Queue);
+            builder.UseSetting(prefix + "Name", "Bulletins");
+            if (!Public)
+            {
+                builder.UseSetting(prefix + "Reviewers:0", "reviewer");
+                builder.UseSetting(prefix + "Reviewers:1", "deputy");
+                builder.UseSetting(prefix + "Reviewers:2", "reader");
+                builder.UseSetting(prefix + "Specialists:0", "reviewer");
+                builder.UseSetting(prefix + "Specialists:1", "deputy");
+                builder.UseSetting(prefix + "Custodians:0", "reviewer");
+                builder.UseSetting(prefix + "ServiceKey", MachineKey);
+                builder.UseSetting(prefix + "ItemKinds:0", "notice");
+                builder.UseSetting(prefix + "ItemKinds:1", "profile");
+            }
+        }
+        for (var i = 0; !Public && i < 2; i++)
         {
             var id = i == 0 ? "north" : "south";
             var root = $"Administration:Providers:{i}:";

@@ -3,7 +3,7 @@ WORKDIR /src
 COPY spa/administrator/package*.json ./
 RUN npm ci --no-audit --no-fund
 COPY spa/administrator/ ./
-RUN npm run build
+RUN npm run build && npm run build:support
 
 FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0@sha256:20ea3ff66cb468380b277c332b64cf816a385e44179a11f43fbd9385de4b0f60 AS api
 WORKDIR /src
@@ -13,6 +13,8 @@ RUN dotnet publish Administration.Api -c Release --no-restore -p:UseAppHost=fals
 
 COPY --from=browser /src/dist/administrator/browser/ /app/wwwroot/
 COPY --from=browser /src/dist/administrator/3rdpartylicenses.txt /app/
+COPY --from=browser /src/dist/support/browser/ /app/support/
+COPY --from=browser /src/dist/support/3rdpartylicenses.txt /app/support-licenses.txt
 COPY LICENSE NOTICE TRADEMARKS.md /app/
 RUN chmod -R a+rX /app
 
