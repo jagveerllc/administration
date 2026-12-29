@@ -105,6 +105,12 @@ public sealed class SupportTests
         current = await Update(deputy, "overturn");
         Assert.Equal("closed", current.Status);
         Assert.True(current.Held);
+        Assert.DoesNotContain("release", current.Actions);
+        current = await Case(await reviewer.GetAsync(path));
+        Assert.Equal(["release"], current.Actions);
+        current = await Update(reviewer, "release");
+        Assert.False(current.Held);
+        Assert.Equal(["hold"], current.Actions);
     }
 
     [Fact]

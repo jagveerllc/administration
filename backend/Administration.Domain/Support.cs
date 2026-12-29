@@ -119,8 +119,12 @@ public sealed class SupportCase
                 actions.Add("appeal");
             return actions.ToArray();
         }
-        if (Applicant == subject || Owner == subject || Appealed && DecidedBy == subject) return [];
-        if (custody) actions.Add(Held ? "release" : "hold");
+        if (Applicant == subject || Owner == subject) return [];
+        // An independent decision ends the appeal. The original reviewer may then resume
+        // authorized custody duties without acquiring any power to decide the appeal.
+        var ownAppeal = Appealed && DecidedBy == subject;
+        if (custody && (!ownAppeal || Status == "closed")) actions.Add(Held ? "release" : "hold");
+        if (ownAppeal) return actions.ToArray();
         actions.Add("note");
         if (Status == "closed")
         {

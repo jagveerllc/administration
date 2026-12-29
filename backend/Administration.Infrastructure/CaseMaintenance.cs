@@ -9,12 +9,12 @@ public sealed class CaseMaintenance(IDbContextFactory<OperationsDb> factory, Tim
     IHttpClientFactory clients)
 {
     // Transport success is not a human acknowledgement. A reviewer must take responsibility
-    // after the alert. A duty can remain open after the decision.
+    // after the alert. An appeal starts fresh triage, but an open duty survives the decision.
     public static IQueryable<WorkNotice> Unacknowledged(OperationsDb db, string[] queues) =>
         db.Notices.Where(n => queues.Contains(n.Instance) && (n.Topic == "urgent" || n.Topic.StartsWith("overdue-")) &&
-            db.Cases.Any(c => c.Id == n.CaseId && (n.Topic.StartsWith("overdue-duty-")
+            db.Cases.Any(c => c.Id == n.CaseId && (n.Topic.StartsWith("overdue-")
                 ? c.Clocks.Any(k => k.ClosedAt == null && k.AlertedAt == n.CreatedAt && "overdue-" + k.Category == n.Topic)
-                : c.Status != "closed")) &&
+                : c.Status != "closed" && !c.History.Any(e => e.Action == "appeal" && e.Revision > n.Revision))) &&
             !db.Entries.Any(e => e.CaseId == n.CaseId && e.Revision > n.Revision && e.Staff && e.Action == "assign"));
 
     public async Task Process(CancellationToken ct)
@@ -71,7 +71,8 @@ public sealed class CaseMaintenance(IDbContextFactory<OperationsDb> factory, Tim
             var cutoff = now.AddDays(-days);
             var expired = await db.Cases.Include(c => c.History)
                 .Where(c => queues.Contains(c.Instance) && c.Status == "closed" && c.ClosedAt < cutoff && c.RedactedAt == null && !c.Held &&
-                    !c.Clocks.Any(k => k.ClosedAt == null) &&
+                    // Restoration requires a reviewable case and a known owner, even after the appeal window.
+                    c.Restriction != true && !c.Clocks.Any(k => k.ClosedAt == null) &&
                     !db.Notices.Any(n => n.CaseId == c.Id && n.DeliveredAt == null))
                 .OrderBy(c => c.ClosedAt).Take(50).ToArrayAsync(ct);
             foreach (var ticket in expired)

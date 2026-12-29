@@ -22,7 +22,7 @@ top-level section alongside `Administration` in the private registration. Use ac
       "Name": "North bulletin board",
       "Reviewers": ["reviewer-a", "reviewer-b"],
       "Specialists": ["reviewer-a", "reviewer-b"],
-      "Custodians": ["reviewer-a"]
+      "Custodians": ["reviewer-a", "reviewer-b"]
     }]
   }
 }
@@ -30,8 +30,11 @@ top-level section alongside `Administration` in the private registration. Use ac
 
 Reviewers see ordinary cases. Specialists can also see privacy, safety and legal cases. Custodians
 may hold or release records and check queue health. Both lists must be subsets of reviewers.
-A reviewer cannot act on a personal case or decide the appeal of their own decision. Provide two
-independent eligible reviewers and an escalation contact. Require recent MFA for actions. For Team content, set private
+A reviewer cannot act on a personal case or decide the appeal of their own decision. During an
+appeal the original reviewer has no actions. After the independent decision they may manage a
+hold if they are a custodian and propose restoration if they are a specialist. They still cannot
+approve restoration. Provide at least two eligible specialists, independent custody coverage for
+open appeals and an escalation contact. Require recent MFA for actions. For Team content, set private
 `Support.Review` with the Accounts HTTPS `Origin`, `InstanceId` and a separate Base64 `ReviewerKey`
 matching `ProfileSupport:ReviewerKey`. Missing configuration, an unavailable membership service
 or current membership withholds Team cases from that reviewer. Check other conflicts manually.
@@ -111,7 +114,12 @@ by notice ID and monitor the oldest pending notice even during an apparently suc
 
 Content redaction is off by default and requires a configured relay to settle outstanding notices.
 If approved, `Support.RetentionDays` accepts 90–3650 days after
-closure. Held cases and undelivered notices prevent redaction. The worker clears applicant, owner,
+closure. The worker skips cases with a hold, an open task, an undelivered notice or an active
+restriction. Review active restrictions regularly. The complete case remains available to authorized
+reviewers while a restriction is in force so that they can evaluate a restoration. Once all blockers
+clear, the latest case closure date still applies. A case past the retention period can be redacted on
+the next pass. Before upgrading, check for already redacted restrictions and escalate each to the
+authorized recovery team. The worker cannot reconstruct earlier evidence. It clears applicant, owner,
 contact, guest access, references and message text. It retains decision identifiers, fingerprints,
 timestamps and staff accountability. Inventory exports, backups, relay copies and legal holds separately.
 Rehearse deletion and hold restoration before enabling any retention policy.
@@ -140,7 +148,9 @@ a service or moving case material. Keep custody and approval records separate fr
 
 For an urgent or overdue alert choose **Assign to me** after receiving the alert. If nobody
 claims or closes it within five minutes the worker queues a `deputy` notice, even if the first
-page was accepted by the relay. Configure that topic to reach a second human. The health endpoint
+page was accepted by the relay. An appeal starts its own triage clock. An earlier triage alert
+stays closed, while each unresolved duty still needs acknowledgment. The desk shows the next
+deadline even for a closed case. Configure the deputy topic to reach a second human. The health endpoint
 also reports the oldest pending notice and the number of cases with unacknowledged alerts.
 Monitor those fields independently from the site. If delivery stops, a duty reviewer must
 inspect pending work and contact the deputy directly. Exercise the failure path with synthetic
@@ -193,8 +203,9 @@ delivery, exceptions and confirmation. Follow [response procedures](response.md)
 
 For a closed restriction the proposal date is the earliest permitted restoration. No timer publishes
 content. A different specialist who did not make the restriction must check the evidence and choose
-the lift action after that date. A hold or intervening appeal invalidates the proposal. Close the stale
-task with an explanation and reassess before proposing again. Other independent grounds continue
+the lift action after that date. The proposer cannot approve their own proposal. A hold or intervening
+appeal invalidates the proposal. Close the stale task with an explanation, release any hold under
+the applicable authority and reassess before proposing again. Other independent grounds continue
 to apply. Confirm the product has consumed the decision before telling the owner it is visible.
 
 ### Checking processor receipts

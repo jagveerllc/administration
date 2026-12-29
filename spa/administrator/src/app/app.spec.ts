@@ -1,3 +1,4 @@
+import { formatDate } from '@angular/common';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { signal } from '@angular/core';
@@ -453,6 +454,55 @@ describe('Operator console', () => {
     http.expectOne('/api/cases').flush({ items: [] });
     await render();
     expect(root.textContent).not.toContain('Queue health');
+  });
+
+  it('shows a duty deadline after closure and distinguishes the owner from the applicant', async () => {
+    session.config.set({ casesEnabled: true });
+    await list();
+    await click('Cases');
+    const id = '12345678-0000-4000-8000-abc123abc123';
+    const receivedAt = '2028-03-04T08:00:00Z';
+    const dueAt = '2031-04-05T09:00:00Z';
+    const record = {
+      id,
+      kind: 'report',
+      instance: 'east',
+      status: 'closed',
+      revision: 5,
+      receivedAt,
+      dueAt,
+      duties: [{ duty: 'notice', dueAt }],
+      actions: [],
+      messages: [
+        {
+          author: 'applicant',
+          audience: 'applicant',
+          revision: 1,
+          message: 'Report',
+          at: receivedAt,
+        },
+        { author: 'applicant', audience: 'owner', revision: 3, message: 'Appeal', at: receivedAt },
+        { author: 'operator', audience: 'owner', revision: 4, message: 'Reviewed', at: receivedAt },
+      ],
+    };
+    http.expectOne('/api/cases').flush({
+      items: [
+        record,
+        { ...record, id: '12345678-0000-4000-8000-abc123abc124', dueAt: null, duties: [] },
+      ],
+    });
+    await render();
+    const rows = root.querySelectorAll('app-desk li button');
+    expect(rows[0].textContent).toContain('Due ' + formatDate(dueAt, 'short', 'en-US'));
+    expect(rows[1].textContent).toContain('Received ' + formatDate(receivedAt, 'short', 'en-US'));
+    await click('Report content');
+    http.expectOne('/api/cases/' + id).flush(record);
+    await render();
+    const messages = root.querySelectorAll('app-thread ol li');
+    expect(messages[0].textContent).toContain('Applicant');
+    expect(messages[1].textContent).toContain('Content owner');
+    expect(messages[1].textContent).not.toContain('Applicant');
+    expect(messages[2].textContent).toContain('Support');
   });
 
   it('checks the typed product ID separately and sends duty deadlines in UTC', async () => {

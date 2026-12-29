@@ -13,24 +13,29 @@ public static class CaseDuties
 
     public static IEnumerable<string> Steps(SupportCase ticket, string subject, DateTime now)
     {
-        if (ticket.RedactedAt != null || ticket.Owner == subject || ticket.Applicant == subject ||
-            ticket.Appealed && ticket.DecidedBy == subject) yield break;
+        if (ticket.RedactedAt != null || ticket.Owner == subject || ticket.Applicant == subject) yield break;
+        // After an independent appeal decision the original specialist can propose a
+        // restoration. Only another eligible specialist may approve it.
+        var ownAppeal = ticket.Appealed && ticket.DecidedBy == subject;
         foreach (var kind in Kinds)
         {
             var pending = ticket.Pending().SingleOrDefault(k => k.Category == "duty-" + kind);
             if (pending == null)
             {
-                if (kind != "restoration" || ticket.Status == "closed" && ticket.Restriction == true)
+                if (kind == "restoration"
+                    ? ticket.Status == "closed" && ticket.Restriction == true && !ticket.Held
+                    : !ownAppeal)
                     yield return "deadline/" + kind;
                 continue;
             }
+            if (ownAppeal) continue;
             yield return "complete/" + kind;
             if (kind != "restoration" || ticket.Status != "closed" || ticket.Restriction != true ||
                 now < pending.DueAt || ticket.DecidedBy == subject || ticket.Held) continue;
             var proposal = ticket.History.Where(e => e.Staff && e.Action == "deadline/restoration")
                 .OrderByDescending(e => e.Revision).FirstOrDefault();
             if (proposal != null && proposal.Subject != subject &&
-                !ticket.History.Any(e => e.Revision > proposal.Revision && e.Action is "appeal" or "hold"))
+                !ticket.History.Any(e => e.Revision > proposal.Revision && e.Action is "appeal" or "hold" or "release"))
                 yield return "lift-restriction";
         }
     }

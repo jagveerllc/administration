@@ -44,7 +44,9 @@
                   <span class="text-warning-fg" i18n>Private note</span>
                 }
                 @default {
-                  @if (staff()) {
+                  @if (staff() && entry.audience === 'owner') {
+                    <span i18n>Content owner</span>
+                  } @else if (staff()) {
                     <span i18n>Applicant</span>
                   } @else {
                     <span i18n>You</span>

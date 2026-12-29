@@ -138,7 +138,7 @@
               }
             </span>
             <span class="text-sm text-fg-2" [class.text-danger-fg]="pastDue(item)">
-              @if (item.dueAt && item.status !== 'closed') {
+              @if (item.dueAt) {
                 <span i18n>Due {{ item.dueAt | date: 'short' }}</span>
               } @else {
                 <span i18n>Received {{ item.receivedAt | date: 'short' }}</span>

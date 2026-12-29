@@ -39,6 +39,118 @@ public sealed class CaseMaintenanceTests
         }
     }
 
+    // Exercise both sides of an appeal against the same isolated database and clock.
+    private sealed class AppealCase(ConsoleFactory app, Clock clock, Sink sink)
+    {
+        private readonly IDbContextFactory<OperationsDb> _factory = app.Services.GetRequiredService<IDbContextFactory<OperationsDb>>();
+        private readonly SupportSettings _settings = new()
+        {
+            Queues = [new() { Id = "appeal-" + Guid.NewGuid().ToString("N"), ItemKinds = ["notice"], Reviewers = ["staff", "deputy"],
+                Specialists = ["staff", "deputy"], Custodians = ["staff"] }],
+            DispatchUrl = "https://relay.example.org/dispatch", DispatchKey = "for-tests", RetentionDays = 90
+        };
+        public string Queue => _settings.Queues[0].Id;
+        private CaseDesk Desk(OperationsDb db) =>
+            new(db, _settings, clock, new Journal(_factory, clock), new TeamOwnership(_settings, sink));
+        public Guid Id { get; private set; }
+        public async Task Report()
+        {
+            await using var db = _factory.CreateDbContext();
+            Id = await Desk(db).Report(_settings.Queue(Queue), new ProductNotice(Guid.NewGuid(), "claimant", "copyright",
+                "confidential", "notice", "42", "v1", "author", true, null), default);
+        }
+        public async Task<CaseView> Act(string subject, string action, DateTimeOffset? deadline = null)
+        {
+            await using var db = _factory.CreateDbContext();
+            var revision = await db.Cases.Where(c => c.Id == Id).Select(c => c.Revision).SingleAsync();
+            return await Desk(db).Act(Id, new(subject, null, subject != "author"),
+                new CaseAction(Guid.NewGuid(), revision, action, "Reviewed") { Deadline = deadline }, default);
+        }
+        public Task Process() => new CaseMaintenance(_factory, clock, _settings, sink).Process(default);
+    }
+
+    [Fact]
+    public async Task Appeal_does_not_reopen_old_triage_alerts_but_keeps_live_duties_and_new_alerts()
+    {
+        await using var app = new ConsoleFactory();
+        using var host = app.Connect();
+        await using var db = app.Database();
+        using var sink = new Sink { Available = true };
+        var clock = new Clock();
+        var ticket = new AppealCase(app, clock, sink);
+        var unclaimed = CaseMaintenance.Unacknowledged(db, [ticket.Queue]);
+        await ticket.Report();
+        await ticket.Act("staff", "escalate");
+        await ticket.Process();
+        Assert.Equal(2, await unclaimed.CountAsync()); // Urgent and overdue copyright triage.
+        await ticket.Act("staff", "deadline/notice", clock.Now);
+        await ticket.Process();
+        var duty = await unclaimed.SingleAsync(n => n.Topic == "overdue-duty-notice");
+        await ticket.Act("staff", "restrict");
+        Assert.Equal(duty.Id, (await unclaimed.SingleAsync()).Id);
+
+        clock.Now = clock.Now.AddMinutes(6);
+        await ticket.Act("author", "appeal");
+        await ticket.Process();
+        Assert.Equal(duty.Id, (await unclaimed.SingleAsync()).Id);
+        var deputy = await db.Notices.SingleAsync(n => n.CaseId == ticket.Id && n.Topic == "deputy");
+        Assert.Equal(duty.Revision, deputy.Revision);
+        await ticket.Act("deputy", "complete/notice");
+        await ticket.Act("deputy", "escalate");
+        await ticket.Process();
+        Assert.Equal(["overdue-appeal", "urgent"], await unclaimed.OrderBy(n => n.Topic).Select(n => n.Topic).ToArrayAsync());
+        await ticket.Act("deputy", "assign");
+        Assert.False(await unclaimed.AnyAsync());
+    }
+
+    [Fact]
+    public async Task An_upheld_restriction_remains_reviewable_until_lifted_and_all_notices_settle()
+    {
+        await using var app = new ConsoleFactory();
+        using var host = app.Connect();
+        await using var db = app.Database();
+        using var sink = new Sink { Available = true };
+        var clock = new Clock();
+        var ticket = new AppealCase(app, clock, sink);
+        await ticket.Report();
+        await ticket.Act("staff", "restrict");
+        await ticket.Act("staff", "deadline/restoration", clock.Now);
+        await ticket.Act("author", "appeal");
+        await Assert.ThrowsAsync<Rejection>(() => ticket.Act("staff", "uphold"));
+        await Assert.ThrowsAsync<Rejection>(() => ticket.Act("staff", "hold"));
+        await ticket.Act("deputy", "uphold");
+        await Assert.ThrowsAsync<Rejection>(() => ticket.Act("deputy", "lift-restriction"));
+        await ticket.Act("deputy", "complete/restoration");
+        await ticket.Process();
+        clock.Now = clock.Now.AddDays(91);
+        await ticket.Process();
+        var original = db.Cases.AsNoTracking().Where(c => c.Id == ticket.Id);
+        Assert.False(await db.Notices.AnyAsync(n => n.CaseId == ticket.Id && n.DeliveredAt == null));
+        Assert.True(await original.AnyAsync(c => c.Restriction == true && c.RedactedAt == null && c.Owner == "author"));
+        var held = await ticket.Act("staff", "hold");
+        Assert.DoesNotContain("deadline/restoration", held.Actions);
+        await Assert.ThrowsAsync<Rejection>(() => ticket.Act("deputy", "release"));
+        var released = await ticket.Act("staff", "release");
+        Assert.Contains("deadline/restoration", released.Actions);
+        await ticket.Act("deputy", "deadline/restoration", clock.Now);
+        await Assert.ThrowsAsync<Rejection>(() => ticket.Act("staff", "lift-restriction"));
+        await Assert.ThrowsAsync<Rejection>(() => ticket.Act("deputy", "lift-restriction"));
+        await ticket.Act("deputy", "complete/restoration");
+        await ticket.Act("staff", "deadline/restoration", clock.Now);
+        await ticket.Act("staff", "hold");
+        await ticket.Act("staff", "release");
+        await Assert.ThrowsAsync<Rejection>(() => ticket.Act("deputy", "lift-restriction"));
+        await ticket.Act("deputy", "complete/restoration");
+        await ticket.Act("staff", "deadline/restoration", clock.Now);
+        await ticket.Act("deputy", "lift-restriction");
+        Assert.False(await db.Decisions.Where(d => d.CaseId == ticket.Id).OrderByDescending(d => d.Position).Select(d => d.Hidden).FirstAsync());
+        await ticket.Process();
+        Assert.Null((await original.SingleAsync()).RedactedAt);
+        await ticket.Process();
+        Assert.True(await original.AnyAsync(c => c.RedactedAt != null && c.Owner == null && c.Applicant == null));
+        Assert.False(await db.Entries.AnyAsync(e => e.CaseId == ticket.Id && (e.Message != "" || !e.Staff && e.Subject != null)));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
