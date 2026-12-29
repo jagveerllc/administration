@@ -18,7 +18,7 @@ DECLARE
   replay boolean;
 BEGIN
   IF current_database() IS DISTINCT FROM payload->>'database'
-      OR (SELECT max("MigrationId") FROM public."__EFMigrationsHistory") IS DISTINCT FROM '@TARGET@' THEN
+      OR NOT @TARGET_MATCHES@ THEN
     RAISE EXCEPTION 'Unexpected target';
   END IF;
   -- Generate identical records for a fresh insert and an exact offline replay.

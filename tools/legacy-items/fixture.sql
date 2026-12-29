@@ -29,3 +29,7 @@ INSERT INTO "Reports" ("Id","CaseId","ReporterAccountId","Product","Category","R
 VALUES ('rep_00000000000000000000000001','cas_00000000000000000000000003','reporter','example','Unsafe',E'a\n\\.\n$$\n'';' ,'V3','2026-01-01Z');
 INSERT INTO "ReportAppeals" ("DecisionId","AccountId","Text","CreatedAt")
 VALUES (10,'author','new evidence','2026-01-04Z');
+-- The source evidence must stay outside the target's case body and ordinary logs.
+UPDATE "ReportCases" SET "Text"='private sample', "Url"='https://example.invalid/private-token' WHERE "ItemId"='one';
+INSERT INTO "ReportImages" ("CaseId","Type","Data")
+VALUES ('cas_00000000000000000000000001','image/png',convert_to('synthetic evidence','UTF8'));

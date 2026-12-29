@@ -7,14 +7,18 @@ SET LOCAL statement_timeout = '120s';
 
 WITH scope AS (
   SELECT convert_from(decode('@SCOPE@','base64'),'UTF8')::jsonb AS cfg
+), release AS MATERIALIZED (
+  SELECT @SOURCE_PIN@ AS pin
 ), selected AS MATERIALIZED (
   SELECT c."Id", c."Product", c."Kind", c."ItemId", c."Version", c."AuthorWorkspaceId",
-         c."Revision", c."State", c."Hidden", c."OpenedAt", c."ClosedAt", c."UrgentAt"
+         c."Revision", c."State", c."Hidden", c."OpenedAt", c."ClosedAt", c."UrgentAt",
+         (c."Url" IS NOT NULL OR c."Text" IS NOT NULL OR c."Title" IS NOT NULL OR c."Context" IS NOT NULL) AS "HasCopy",
+         (SELECT count(*) FROM public."ReportImages" i WHERE i."CaseId"=c."Id") AS "ImageCount"
     FROM public."ReportCases" c, scope
    WHERE c."Product" = cfg->>'product'
 ), allowed AS (
   SELECT current_database() = cfg->>'sourceDatabase'
-    AND (SELECT max("MigrationId") FROM public."__EFMigrationsHistory") = '@SOURCE@'
+    AND (SELECT pin FROM release) IS NOT NULL
     AND NOT EXISTS (SELECT FROM selected WHERE NOT (cfg->'kinds' ? "Kind"))
     AND NOT EXISTS (
       SELECT FROM jsonb_array_elements_text(cfg->'reviewerCandidates') AS candidate(sub)
@@ -22,6 +26,7 @@ WITH scope AS (
     ) AS ok FROM scope
 )
 SELECT CASE WHEN ok THEN jsonb_build_object(
+  'source', (SELECT pin FROM release),
   'cases', coalesce((SELECT jsonb_agg(to_jsonb(c) || jsonb_build_object(
       'WorkspaceKind', w."Kind",
       'PersonalOwner', CASE WHEN w."Kind"='Personal' THEN (
@@ -29,7 +34,7 @@ SELECT CASE WHEN ok THEN jsonb_build_object(
         JOIN public."Accounts" a ON a."Id" = m."AccountId" AND a."DeletedAt" IS NULL
         WHERE m."WorkspaceId" = w."Id" AND m."Role" = 'Owner'
       ) END
-    ) ORDER BY c."Id")
+    ) ORDER BY c."Id" COLLATE "C")
     FROM selected c LEFT JOIN public."Workspaces" w ON w."Id" = c."AuthorWorkspaceId" AND w."DeletedAt" IS NULL), '[]'),
   'reports', coalesce((SELECT jsonb_agg(jsonb_build_object(
       'Id', r."Id", 'CaseId', r."CaseId", 'Version', r."Version", 'Product', r."Product",

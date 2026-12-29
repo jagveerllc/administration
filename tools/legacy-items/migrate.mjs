@@ -3,10 +3,12 @@
 import { spawnSync } from 'node:child_process'
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
 import { readFileSync, lstatSync, writeFileSync } from 'node:fs'
-import { checkScope, format, hash, MigrationError, plan, requireValid, source, target } from './mapping.mjs'
+import { checkScope, format, hash, MigrationError, plan, requireValid, receipt } from './mapping.mjs'
+
+import { sourcePin, targetMatches } from './schemas.mjs'
 
 const maxBytes = 64 * 1024 * 1024
-const domain = Buffer.from([format, source, target].join('/'))
+const domain = Buffer.from(format)
 const b64 = data => Buffer.from(JSON.stringify(data)).toString('base64')
 const template = name => readFileSync(new URL(name + '.sql', import.meta.url), 'utf8')
 
@@ -50,7 +52,7 @@ function psql(input) {
 function importSql(rows, commit) {
   const names = ['Heads', 'Cases', 'Entries', 'Clocks', 'Decisions']
   const each = fn => names.map(name => fn('"' + name + '"', name)).join('\n')
-  return template('import').replace('@TARGET@', target).replace('@DATA@', b64(rows))
+  return template('import').replace('@TARGET_MATCHES@', targetMatches).replace('@DATA@', b64(rows))
     .replace('@STAGE@', each((t, name) =>
       `CREATE TEMP TABLE ${t} ON COMMIT DROP AS
        SELECT * FROM jsonb_populate_recordset(NULL::public.${t}, payload->'${name}');`))
@@ -74,7 +76,7 @@ function main(args) {
   const scope = checkScope(JSON.parse(file(scopePath, 65536).toString('utf8')))
   const key = file(keyPath, 32, true)
   if (mode === 'export') {
-    const sql = template('export').replace('@SCOPE@', b64(scope)).replace('@SOURCE@', source)
+    const sql = template('export').replace('@SCOPE@', b64(scope)).replace('@SOURCE_PIN@', sourcePin)
     const data = JSON.parse(psql(sql))
     const { manifest } = plan(scope, data)
     writeFileSync(transferPath, encrypt({ scope, manifest, data }, key), { flag: 'wx', mode: 0o600 })
@@ -89,7 +91,8 @@ function main(args) {
   const commit = mode === 'apply'
   requireValid(!commit || approved === manifest.digest, 'Expected exact independently approved manifest digest')
   requireValid(psql(importSql(rows, commit)) === 'matched', 'Missing transaction confirmation')
-  return manifest
+  // No cutover receipt until psql exits successfully after commit and full row comparison.
+  return commit ? { ...manifest, receipt: receipt(manifest, bundle.data.cases) } : manifest
 }
 
 try {

@@ -9,7 +9,9 @@ import { join } from 'node:path'
 
 const { MIGRATION_TEST_CONTAINER: container, MIGRATION_TEST_SCHEMAS: schemaDir } = process.env
 
-test('migrate an empty queue, a populated queue and reject drift on PostgreSQL', {
+for (const [sourceFile, pin] of [['source','20261226185613_UrgentReports'],
+  ['source-current','20261229071353_StaffReviewProvenance']])
+test('migrate empty and populated queues and reject PostgreSQL drift from ' + pin, {
   skip: !container && !schemaDir
 }, t => {
   assert.match(container, /^[A-Za-z0-9_-]+$/)
@@ -26,8 +28,10 @@ test('migrate an empty queue, a populated queue and reject drift on PostgreSQL',
     assert.equal(run.status, 0, run.stderr)
     return run.stdout.trim()
   }
-  for (const [file, db] of [['source', sourceDatabase], ['target', targetDatabase]]) {
+  for (const [file, db] of [[sourceFile, sourceDatabase], ['target', targetDatabase]]) {
     sql('postgres', 'CREATE DATABASE ' + db)
+    // Only clean up a random database once this invocation successfully created it.
+    t.after(() => sql('postgres', 'DROP DATABASE ' + db))
     sql(db, readFileSync(join(schemaDir, file + '.sql'), 'utf8').replace(/^\uFEFF/, ''))
   }
   // Select only databases this test just created, independent of any local psql settings.
@@ -59,6 +63,12 @@ test('migrate an empty queue, a populated queue and reject drift on PostgreSQL',
   run('export', 'conflict', undefined, true)
   saveScope({})
   const manifest = run('export', 'transfer')
+  assert.equal(manifest.source, pin)
+  assert.equal(manifest.receipt, undefined)
+  assert.equal(manifest.sourceCopies, 1)
+  assert.equal(manifest.sourceImages, 1)
+  assert.equal(manifest.held, 3)
+  assert.equal(manifest.pendingAppeals, 1)
   assert.equal(manifest.cases, 4)
   assert.equal(manifest.hidden, 3)
   assert.equal(manifest.decisions, 5)
@@ -79,13 +89,23 @@ test('migrate an empty queue, a populated queue and reject drift on PostgreSQL',
   writeFileSync(join(dir, 'key'), randomBytes(32), { mode: 0o600, flag: 'a' })
   run('verify', 'transfer', undefined, true)
   writeFileSync(join(dir, 'key'), readFileSync(join(dir, 'key')).subarray(0, 32))
-  run('rehearse', 'transfer')
+  assert.equal(run('rehearse', 'transfer').receipt, undefined)
   assert.equal(sql(targetDatabase, 'SELECT count(*) FROM "Cases"'), '0')
-  run('apply', 'transfer', manifest.digest)
-  run('apply', 'transfer', manifest.digest)
+  const applied = run('apply', 'transfer', manifest.digest)
+  assert.deepEqual(applied.receipt, { Product: 'example', Instance: 'example-1', Digest: manifest.digest,
+    SourceRevision: 'f36bef59bd8562c8a5df5fdae692c89f9675723b13132beab473ea9e997cb4df' })
+  assert.deepEqual(run('apply', 'transfer', manifest.digest).receipt, applied.receipt)
   const check = (query, expected) => assert.equal(sql(targetDatabase, query), expected)
   check('SELECT count(*) FROM "Cases"', '4')
   check('SELECT count(*) FROM "Notices"', '0')
+  check('SELECT count(*) FROM "Cases" WHERE "Held"', '3')
+  check(`SELECT count(*) FROM "Entries" WHERE "Message" LIKE '%private sample%' OR
+           "Message" LIKE '%private-token%' OR "Message" LIKE '%synthetic evidence%'`, '0')
+  check(`SELECT count(*) FROM "Clocks" k JOIN "Cases" c ON k."CaseId"=c."Id"
+         WHERE c."Status"='appealed' AND k."ClosedAt" IS NULL AND k."Category"='appeal'`, '1')
+  check(`SELECT count(*) FROM "Clocks" k JOIN "Cases" c ON k."CaseId"=c."Id"
+         WHERE c."Status"='appealed' AND k."ClosedAt" IS NULL AND k."Category"<>'appeal'`, '0')
+  assert.equal(sql(sourceDatabase, 'SELECT count(*) FROM "ReportImages"'), '1')
   check('SELECT count(*) FROM "Cases" WHERE "Restriction"', '2')
   check(`SELECT "Position","Acknowledged" FROM "Heads" WHERE "Instance"='example-1'`, '5|0')
   check('SELECT "Position","ItemId","Version","Hidden","Temporary" FROM "Decisions" ORDER BY "Position"',
@@ -96,9 +116,18 @@ test('migrate an empty queue, a populated queue and reject drift on PostgreSQL',
     'sub-author|appealed|sub-moderator|2026-01-05 00:00:00+00')
   check(`SELECT count(*) FROM "Entries" WHERE "Message" LIKE '%9007199254740997%' AND "Audience"='internal'`, '1')
   check(`SELECT count(*) FROM "Entries" WHERE "Message"='Review ''safe'' text' AND "Audience"='owner'`, '1')
+  sql(targetDatabase, 'ALTER TABLE "Cases" ADD COLUMN "Unexpected" text')
+  run('apply', 'transfer', manifest.digest, true)
+  sql(targetDatabase, 'ALTER TABLE "Cases" DROP COLUMN "Unexpected"')
   sql(targetDatabase, `UPDATE "Decisions" SET "Hidden"=false WHERE "Position"=1`)
   run('apply', 'transfer', manifest.digest, true)
   check('SELECT "Hidden" FROM "Decisions" WHERE "Position"=1', 'f')
   sql(sourceDatabase, `UPDATE "ReportCases" SET "Hidden"=false WHERE "ItemId"='one'`)
   run('export', 'mismatch', undefined, true)
+  sql(sourceDatabase, `UPDATE "ReportCases" SET "Hidden"=true WHERE "ItemId"='one'`)
+  sql(sourceDatabase, 'ALTER TABLE "ReportCases" ADD COLUMN "NewCategory" text')
+  run('export', 'source-drift', undefined, true)
+  sql(sourceDatabase, 'ALTER TABLE "ReportCases" DROP COLUMN "NewCategory"')
+  sql(sourceDatabase, `DELETE FROM "__EFMigrationsHistory" WHERE "MigrationId"='20261223061551_ActivityByActor'`)
+  run('export', 'missing-migration', undefined, true)
 })

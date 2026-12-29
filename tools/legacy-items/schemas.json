@@ -1,0 +1,157 @@
+{
+  "source": {
+    "tables": {
+      "Reports": {
+        "keys": [
+          "FOREIGN KEY (\"ReporterAccountId\") REFERENCES public.\"Accounts\"(\"Id\") ON DELETE CASCADE",
+          "FOREIGN KEY (\"CaseId\") REFERENCES public.\"ReportCases\"(\"Id\") ON DELETE CASCADE",
+          "PRIMARY KEY (\"Id\")"
+        ],
+        "columns": "CaseId:character varying(32)!, Category:character varying(16)!, CreatedAt:timestamp with time zone!, DecidedAt:timestamp with time zone?, Id:character varying(32)!, Product:character varying(64)!, Reason:character varying(1000)?, ReporterAccountId:character varying(32)!, Version:character varying(64)!"
+      },
+      "Accounts": {
+        "keys": [
+          "PRIMARY KEY (\"Id\")"
+        ],
+        "columns": "ClaimSyncAttemptedAt:timestamp with time zone?, ClaimSyncError:character varying(2000)?, ClaimSyncedAt:timestamp with time zone?, CreatedAt:timestamp with time zone!, DeletedAt:timestamp with time zone?, Email:character varying(254)!, EmailNormalized:character varying(254)!, EmailVerified:boolean!, Id:character varying(32)!, LastSeenAt:timestamp with time zone!, LastSignInAt:timestamp with time zone?, Name:character varying(255)!, Sub:character varying(255)!, Username:character varying(255)?"
+      },
+      "Workspaces": {
+        "keys": [
+          "PRIMARY KEY (\"Id\")"
+        ],
+        "columns": "ClaimRevision:bigint!, CreatedAt:timestamp with time zone!, DeletedAt:timestamp with time zone?, Id:character varying(32)!, Kind:character varying(16)!, Name:character varying(80)!, Slug:character varying(40)!, UpdatedAt:timestamp with time zone!, Version:bigint!"
+      },
+      "ReportCases": {
+        "keys": [
+          "FOREIGN KEY (\"AuthorWorkspaceId\") REFERENCES public.\"Workspaces\"(\"Id\") ON DELETE CASCADE",
+          "PRIMARY KEY (\"Id\")"
+        ],
+        "columns": "AuthorWorkspaceId:character varying(32)!, ClosedAt:timestamp with time zone?, Context:character varying(2000)?, Hidden:boolean!, Id:character varying(32)!, ItemId:character varying(64)!, Kind:character varying(32)!, OpenedAt:timestamp with time zone!, Product:character varying(64)!, Revision:bigint!, State:character varying(16)!, Text:character varying(10000)?, Title:character varying(200)?, UrgentAt:timestamp with time zone?, Url:character varying(2000)?, Version:character varying(64)!"
+      },
+      "ReportImages": {
+        "keys": [
+          "FOREIGN KEY (\"CaseId\") REFERENCES public.\"ReportCases\"(\"Id\") ON DELETE CASCADE",
+          "PRIMARY KEY (\"Id\")"
+        ],
+        "columns": "CaseId:character varying(32)!, Data:bytea!, Id:bigint!, Type:character varying(16)!"
+      },
+      "ReportAppeals": {
+        "keys": [
+          "FOREIGN KEY (\"DecisionId\") REFERENCES public.\"ReportDecisions\"(\"Id\") ON DELETE CASCADE",
+          "PRIMARY KEY (\"DecisionId\")"
+        ],
+        "columns": "AccountId:character varying(32)!, CreatedAt:timestamp with time zone!, DecisionId:bigint!, Text:character varying(2000)!"
+      },
+      "ReportDecisions": {
+        "keys": [
+          "FOREIGN KEY (\"CaseId\") REFERENCES public.\"ReportCases\"(\"Id\") ON DELETE CASCADE",
+          "PRIMARY KEY (\"Id\")"
+        ],
+        "columns": "CaseId:character varying(32)!, DecidedAt:timestamp with time zone!, Hidden:boolean!, Id:bigint!, ModeratorAccountId:character varying(32)?, Reason:character varying(1000)?, Version:character varying(64)!"
+      },
+      "WorkspaceMembers": {
+        "keys": [
+          "FOREIGN KEY (\"AccountId\") REFERENCES public.\"Accounts\"(\"Id\") ON DELETE RESTRICT",
+          "FOREIGN KEY (\"WorkspaceId\") REFERENCES public.\"Workspaces\"(\"Id\") ON DELETE CASCADE",
+          "PRIMARY KEY (\"WorkspaceId\", \"AccountId\")"
+        ],
+        "columns": "AccountId:character varying(32)!, JoinedAt:timestamp with time zone!, Role:character varying(16)!, WorkspaceId:character varying(32)!"
+      }
+    },
+    "history": [
+      "20261222092535_Initial",
+      "20261222104448_Profiles",
+      "20261222183308_InvitedAddresses",
+      "20261222235927_RemovedAgentNames",
+      "20261223061551_ActivityByActor",
+      "20261223062539_UsageRecordsComeFromReservations",
+      "20261223070254_RememberDeletedAccountUsage",
+      "20261223090200_UsageRecordsWithoutIdempotencyKey",
+      "20261223103436_ProfileListsInOrder",
+      "20261223103500_DropUsageRecordIdempotencyKey",
+      "20261223235913_AuditDecisions",
+      "20261224210152_AccountSettings",
+      "20261226024827_ConnectorAccessOverlap",
+      "20261226185613_UrgentReports"
+    ]
+  },
+  "target": {
+    "tables": {
+      "Cases": {
+        "keys": [
+          "PRIMARY KEY (\"Id\")"
+        ],
+        "columns": "AccessHash:text?, Appealed:boolean!, Applicant:text?, Assignee:text?, ClosedAt:timestamp with time zone?, Contact:text?, DecidedBy:text?, DueAt:timestamp with time zone?, Held:boolean!, Id:uuid!, Instance:text!, ItemId:text?, ItemKind:text?, ItemVersion:text?, Kind:text!, Owner:text?, Priority:text!, ReceivedAt:timestamp with time zone!, RedactedAt:timestamp with time zone?, Reference:text!, Representative:boolean!, Restriction:boolean?, Revision:integer!, Status:text!, Verified:boolean!"
+      },
+      "Heads": {
+        "keys": [
+          "PRIMARY KEY (\"Instance\")"
+        ],
+        "columns": "Acknowledged:bigint!, Epoch:uuid!, Instance:text!, Position:bigint!"
+      },
+      "Clocks": {
+        "keys": [
+          "FOREIGN KEY (\"CaseId\") REFERENCES public.\"Cases\"(\"Id\")",
+          "PRIMARY KEY (\"Id\")"
+        ],
+        "columns": "AlertedAt:timestamp with time zone?, CaseId:uuid?, Category:text!, ClosedAt:timestamp with time zone?, DueAt:timestamp with time zone!, Id:uuid!, PolicyVersion:integer!"
+      },
+      "Entries": {
+        "keys": [
+          "FOREIGN KEY (\"CaseId\") REFERENCES public.\"Cases\"(\"Id\") ON DELETE CASCADE",
+          "PRIMARY KEY (\"RequestId\")"
+        ],
+        "columns": "Action:text!, At:timestamp with time zone!, Audience:text!, CaseId:uuid!, Fingerprint:text!, Message:text!, RequestId:uuid!, Revision:integer!, Staff:boolean!, Subject:text?"
+      },
+      "Notices": {
+        "keys": [
+          "PRIMARY KEY (\"Id\")"
+        ],
+        "columns": "CaseId:uuid!, CreatedAt:timestamp with time zone!, DeliveredAt:timestamp with time zone?, Id:uuid!, Instance:text!, LastAttemptAt:timestamp with time zone?, Revision:integer!, Topic:text!"
+      },
+      "Decisions": {
+        "keys": [
+          "PRIMARY KEY (\"Instance\", \"Position\")"
+        ],
+        "columns": "At:timestamp with time zone!, CaseId:uuid!, Hidden:boolean!, Instance:text!, ItemId:text!, Kind:text!, Position:bigint!, Temporary:boolean!, Version:text!"
+      },
+      "Duplicates": {
+        "keys": [
+          "PRIMARY KEY (\"RequestId\")"
+        ],
+        "columns": "CaseId:uuid!, Fingerprint:text!, RequestId:uuid!"
+      }
+    },
+    "history": [
+      "20261229054525_InitialOperations",
+      "20261229063525_SupportAndDecisions",
+      "20261229063948_ReportReceipts",
+      "20261229073029_RotateDispatch"
+    ]
+  },
+  "source-current": {
+    "tables": {
+      "ProfileRestrictions": {
+        "keys": [
+          "FOREIGN KEY (\"ProfileId\") REFERENCES public.\"Profiles\"(\"Id\") ON DELETE CASCADE",
+          "PRIMARY KEY (\"Source\", \"ProfileId\")"
+        ],
+        "columns": "ChangedAt:timestamp with time zone!, FeedId:bigint!, Hidden:boolean!, Position:bigint!, ProfileId:character varying(32)!, Source:character varying(63)!"
+      },
+      "ProfileRestrictionCursors": {
+        "keys": [
+          "PRIMARY KEY (\"Source\")"
+        ],
+        "columns": "Acknowledged:bigint!, Epoch:uuid!, Position:bigint!, Source:character varying(63)!"
+      }
+    },
+    "history": [
+      "20261229063405_CommercialCatalogJournal",
+      "20261229064541_DelegatedOperatorReview",
+      "20261229065339_ProfileRestrictionProjection",
+      "20261229070020_ReviewedStaffActions",
+      "20261229070511_VerifiedInvitationConsent",
+      "20261229071353_StaffReviewProvenance"
+    ]
+  }
+}
