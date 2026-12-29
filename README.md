@@ -15,6 +15,7 @@ chooses which queues and services to connect. Existing services continue to work
 - [Rehearse incident response and measure moderation quality](docs/response.md)
 - [Check delegated operator permissions in each product](docs/product-cutover.md)
 - [Migrate legacy item decisions](docs/migration.md) · [Preserve evidence offline](docs/evidence.md)
+- [Verify a database restore](docs/recovery.md)
 - [Run the console with Compose or Helm](docs/self-hosting.md)
 - [Configure Keycloak and verify operator MFA](identity/README.md)
 - [Implement a private provider](docs/providers.md)
