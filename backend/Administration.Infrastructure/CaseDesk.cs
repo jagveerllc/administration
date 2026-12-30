@@ -563,11 +563,13 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
         ticket.Route([ticket.Kind], now);
         if (urgent) ticket.UrgentReport(now);
         Record(ticket, input.RequestId, fingerprint, input.Reporter, false, "report", "applicant", details, now);
-        // For the reviewers a further report is part of the first one's case. It tells them something new only when it is the urgent one.
+        // Every new reporter changes who will receive a reply to the combined case.
+        // Invalidate an open review even when no additional alert is needed.
         var others = await Others(ticket, ct);
         var first = First(ticket, others);
         var news = first == ticket || urgent && first.Priority != "urgent";
         if (news) Hurry(ticket, others, now);
+        else first.Revision++;
         db.Cases.Add(ticket);
         Keep(ticket, input.RequestId, input.Copy);
         if (ticket.Kind == "report" && input.Kind is not ("profile" or "agent") &&

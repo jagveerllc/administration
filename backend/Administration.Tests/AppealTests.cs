@@ -205,11 +205,16 @@ public sealed class AppealTests
             return (await result.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
         }
         var first = await Report(queue + "-one");
+        var before = (await reviewer.GetFromJsonAsync<CaseView>($"/api/cases/{first}"))!;
         var second = await Report(queue + "-two");
+        var actions = $"/api/cases/{first}/actions";
+        var stale = new CaseAction(Guid.NewGuid(), before.Revision, "reply", "For the original reporter only");
+        Assert.Equal(HttpStatusCode.Conflict, (await reviewer.PostAsJsonAsync(actions, stale)).StatusCode);
         using var applicant = site.Connect(queue + "-two", "support-api", "support");
         var original = (await reviewer.GetFromJsonAsync<CaseView>($"/api/cases/{first}"))!;
         var path = $"/api/support/cases/{second}";
         var own = (await applicant.GetFromJsonAsync<CaseView>(path))!;
+        Assert.Single(own.Messages);
         foreach (var text in new[] { "More context", "One correction" })
         {
             var reply = new CaseAction(Guid.NewGuid(), own.Revision, "reply", text);
@@ -223,6 +228,9 @@ public sealed class AppealTests
         Assert.Equal(["More context", "One correction"], latest.Messages.TakeLast(2).Select(m => m.Message));
         using var other = site.Connect(queue + "-one", "support-api", "support");
         Assert.Single((await other.GetFromJsonAsync<CaseView>($"/api/support/cases/{first}"))!.Messages);
+        var answer = new CaseAction(Guid.NewGuid(), latest.Revision, "reply", "Thank you both");
+        (await reviewer.PostAsJsonAsync(actions, answer)).EnsureSuccessStatusCode();
+        Assert.Equal("Thank you both", (await applicant.GetFromJsonAsync<CaseView>(path))!.Messages.Last().Message);
         await using var db = app.Database();
         Assert.Equal(2, await db.Notices.CountAsync(n => n.CaseId == first && n.Topic == "reply"));
     }
