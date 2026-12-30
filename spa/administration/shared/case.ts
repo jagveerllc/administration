@@ -24,6 +24,7 @@ export interface CaseChange {
   itemKind?: string;
   itemId?: string;
   deadline?: string;
+  removalOutcome?: 'serving-checked' | 'not-applicable';
   revision: number;
   requestId: string;
   action: string;
@@ -122,9 +123,9 @@ export const kinds: Kind[] = [
 /** How the topics are arranged on Support's first page. */
 export const kindGroups = [
   { id: 'help', name: $localize`Help` },
-  { id: 'safety', name: $localize`Content and safety` },
+  { id: 'safety', name: $localize`Safety` },
   { id: 'copyright', name: $localize`Copyright` },
-  { id: 'data', name: $localize`Your data` },
+  { id: 'data', name: $localize`Data` },
 ];
 
 export const statuses = [

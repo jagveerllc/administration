@@ -49,6 +49,48 @@ public sealed class SupportTests
         Assert.Equal(1, await db.Notices.CountAsync(n => n.CaseId == result.Id && n.Topic == "urgent"));
     }
 
+    [Theory]
+    [InlineData("intimate-imagery", null, 0)]
+    [InlineData("intimate-imagery", "24", 3)]
+    [InlineData("other", "24", 0)]
+    public async Task Automatic_follow_up_is_opt_in_and_only_for_intimate_imagery(string kind, string? hours, int count)
+    {
+        await using var app = new ConsoleFactory
+        {
+            UseCases = true, Public = true,
+            Settings = hours == null ? [] : new() { ["Support:IntimateImageFollowUpHours"] = hours }
+        };
+        using var guest = app.Connect(null);
+        var view = await Case(await guest.PostAsJsonAsync(Public, Request(app.Queue, kind) with { Contact = null, Reference = null }));
+        Assert.Null(view.Duties);
+        Assert.DoesNotContain("earlier-receipt", view.Actions);
+        await using var db = app.Database();
+        var saved = await db.Cases.Include(c => c.Clocks).SingleAsync(c => c.Id == view.Id);
+        Assert.Equal(count, saved.Pending().Count());
+        Assert.All(saved.Pending(), d => Assert.Equal(saved.ReceivedAt.AddHours(24), d.DueAt));
+    }
+
+    [Fact]
+    public void Disabling_intake_follow_up_preserves_pending_work_and_independent_manual_deadlines()
+    {
+        var now = DateTime.UtcNow;
+        var ticket = new SupportCase { Instance = "north", Kind = "intimate-imagery", Reference = "", ReceivedAt = now };
+        ticket.Route([ticket.Kind], now);
+        ticket.ScheduleFollowUp(48);
+        CaseAction Change(string action, DateTime? due = null) =>
+            new(Guid.NewGuid(), ticket.Revision, action, "Private reason") { Deadline = due };
+        CaseDuties.Apply(ticket, Change("complete/notice"), "reviewer", now);
+        CaseDuties.Apply(ticket, Change("deadline/notice", now.AddDays(4)), "reviewer", now);
+        CaseDuties.Apply(ticket, Change("earlier-receipt", now.AddDays(-3)), "reviewer", now);
+        ticket.Act(Change("dismiss"), "reviewer", true, false, now, false);
+        Assert.Equal(now.AddDays(-1), ticket.DueAt);
+        Assert.Contains("earlier-receipt", CaseDuties.Steps(ticket, "reviewer", now));
+        CaseDuties.Apply(ticket, Change("complete/removal") with { RemovalOutcome = "not-applicable" }, "reviewer", now);
+        CaseDuties.Apply(ticket, Change("complete/copies"), "reviewer", now);
+        Assert.Equal(now.AddDays(4), ticket.DueAt);
+        Assert.Equal("duty-notice", Assert.Single(ticket.Pending()).Category);
+    }
+
     [Fact]
     public async Task Reviewers_see_what_is_open_and_the_queues_they_work_on()
     {
@@ -77,6 +119,7 @@ public sealed class SupportTests
             return [.. page.Items.Select(c => c.Status).Order(StringComparer.Ordinal)];
         }
         Assert.Equal(["appealed", "new", "review"], await List("open"));
+        Assert.Equal(["appealed", "new", "review"], await List("attention"));
         Assert.Equal(["closed"], await List("closed"));
         Assert.Equal(4, (await List("")).Length);
 

@@ -6,6 +6,12 @@ approver in restricted incident storage. A matching digest verifies the restored
 database at a particular checkpoint. It cannot establish that the original decisions were
 correct, that a backup is current, or that another system is at the same checkpoint.
 
+A sole operator can perform this drill and record the decision. Use a separate authenticated
+session to pin the checkpoint in restricted, tamper-resistant storage outside the restored
+database. Retrieve that record independently of the copy under test. Record who ran the drill,
+the exact releases and any exceptions. Describe it as an operator rehearsal. It provides no
+independent assurance. If your organization requires a second custodian, follow that process.
+
 ## Capture a checkpoint
 
 1. Authorize a maintenance window. Post an independent urgent contact route. Freeze writes at
@@ -24,7 +30,7 @@ correct, that a backup is current, or that another system is at the same checkpo
    for a full scan and sort of each. Allow five minutes per statement and ten minutes overall.
 4. While the freeze remains in force, capture the reference, take an encrypted managed backup
    or protected logical dump, then verify the still-frozen source against the reference.
-   A separately authenticated custodian must pin the printed digest alongside the backup ID
+   Use the separately authenticated custodian session to pin the printed digest alongside the backup ID
    and freeze interval. Store the manifest in protected storage. It contains table digests and
    sensitive counts. The tool refuses to overwrite an existing file.
 

@@ -121,7 +121,13 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
     private async Task<CaseView> Opened(SupportCase ticket, Viewer viewer, CancellationToken ct)
     {
         var view = View(ticket, viewer);
-        return viewer.Staff ? view with { HasCopies = await db.Copies.AnyAsync(c => c.CaseId == ticket.Id, ct) } : view;
+        if (!viewer.Staff) return view;
+        return view with
+        {
+            HasCopies = await db.Copies.AnyAsync(c => c.CaseId == ticket.Id, ct),
+            ItemDecision = Custody(ticket, viewer) && ticket.ItemKind != null && ticket.ItemId != null
+                ? await LatestDecision(ticket, ct) : null
+        };
     }
 
     // Only for reviewers, and each time on the record: what a person reported can be private or hard to look at.
@@ -151,8 +157,8 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
         var owned = !viewer.Staff && viewer.Subject != null ? await ownership.Owned(viewer.Subject, ct) : [];
         var query = Scoped(viewer, false, owned).AsNoTracking();
         if (!string.IsNullOrEmpty(instance)) query = query.Where(c => c.Instance == instance);
-        // What still needs somebody, whatever its status is.
-        if (status == "open") query = query.Where(c => c.Status != "closed");
+        if (viewer.Staff && status == "attention") query = query.Where(c => c.Status != "closed" || c.DueAt != null);
+        else if (status == "open") query = query.Where(c => c.Status != "closed");
         else if (!string.IsNullOrEmpty(status)) query = query.Where(c => c.Status == status);
         var offset = 0;
         if (cursor != null && (!int.TryParse(cursor, out offset) || offset is < 0 or > 1000000)) throw Rejection.Invalid();
@@ -244,6 +250,7 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
             ReceivedAt = now, Representative = input.Representative
         };
         ticket.Route((input.Categories ?? []).Prepend(input.Kind), now);
+        if (settings.IntimateImageFollowUpHours is { } hours) ticket.ScheduleFollowUp(hours);
         Record(ticket, input.RequestId, hash, subject, false, "submit", "applicant", input.Details, now);
         db.Cases.Add(ticket);
         Keep(ticket, input.RequestId, copy);
@@ -256,7 +263,24 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
     private IQueryable<ItemDecision> ItemHistory(SupportCase c) => db.Decisions.Where(d =>
         d.Instance == c.Instance && d.Kind == c.ItemKind && d.ItemId == c.ItemId).OrderByDescending(d => d.Position);
 
-    /// <returns>Whether the item is hidden now.</returns>
+    private async Task<ItemDecisionView?> LatestDecision(SupportCase ticket, CancellationToken ct)
+    {
+        // Read the effective request and cursor in one snapshot. The cursor only proves feed progress.
+        var feed = db.Decisions.Where(d => d.Instance == ticket.Instance);
+        var latest = await ItemHistory(ticket).AsNoTracking().Take(1)
+            .LeftJoin(db.Heads, d => d.Instance, h => h.Instance, (d, h) => new
+            {
+                d.Hidden, d.Position, d.At, Head = h, LastPosition = feed.Max(entry => entry.Position)
+            }).SingleOrDefaultAsync(ct);
+        if (latest == null) return null;
+        var head = latest.Head;
+        var status = head == null || head.Epoch == Guid.Empty || latest.Position <= 0 ||
+            head.Position != latest.LastPosition || head.Acknowledged < 0 || head.Acknowledged > head.Position
+            ? "unknown" : head.Acknowledged >= latest.Position ? "acknowledged" : "waiting";
+        return new(latest.Hidden, latest.Position, latest.At, status);
+    }
+
+    /// <returns>Whether the product is asked to hide the item.</returns>
     private async Task<bool> Decide(SupportCase c, bool hidden, bool temporary, CancellationToken ct)
     {
         // A reversal clears only its own ground. The consumer receives the effective state,
@@ -287,6 +311,7 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
 
     public async Task<CaseView> Act(Guid id, Viewer viewer, CaseAction request, CancellationToken ct)
     {
+        if (request.RemovalOutcome != null && request.Action != "complete/removal") throw Rejection.Invalid();
         if (request.RequestId == Guid.Empty || !Protocol.Text(request.Action, 80) || !Protocol.Text(request.Message, 2000)) throw Rejection.Invalid();
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var hash = Hash(new { id, request, viewer.Subject, viewer.Staff });
@@ -331,7 +356,7 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
                 await CheckItem(ticket, viewer, ticket.ItemKind, ticket.ItemId, false, ct);
             ticket.Act(request, viewer.Subject, viewer.Staff, Custody(ticket, viewer), now, owner, settings.SoleReviewer);
         }
-        // The cases whose reports had hidden the item until now, when it is visible again.
+        // Notify owners about a requested restoration only after all restrictions have cleared.
         List<SupportCase> shown = [];
         var decision = request.Action is "restrict" or "restore" or "uphold" or "overturn" or "lift-restriction";
         if (decision && ticket.ItemId != null)
@@ -380,7 +405,8 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
         var action = request.Action;
         var message = request.Message;
         if (duty && !decision)
-            message = action + (request.Deadline is { } deadline ? $" {deadline.UtcDateTime:O}" : "") + " — " + message;
+            message = action + (request.Deadline is { } deadline ? $" {deadline.UtcDateTime:O}" : "") +
+                (request.RemovalOutcome is { } outcome ? $" [{outcome}]" : "") + " — " + message;
         if (action == "link-item")
             message = $"Verified {ticket.ItemKind}/{ticket.ItemId}, version {ticket.ItemVersion}. " + message;
         if (action == "correct-contact") message = "Contact address updated.";
@@ -407,7 +433,7 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
         Record(ticket, request.RequestId, hash, viewer.Subject, viewer.Staff, action, audience, message, now);
         if (audience != "internal") Notify(ticket, viewer.Staff ? "response" : request.Action);
         if (request.Action == "escalate" || action.StartsWith("failed/", StringComparison.Ordinal)) Notify(ticket, "urgent");
-        foreach (var item in shown) TellOwner(item, "show", "A moderator has looked at it. It is visible again.", now);
+        foreach (var item in shown) TellOwner(item, "show", "After review, we asked the product to restore your item.", now);
         await Save(ct);
         await transaction.CommitAsync(ct);
         return await Opened(ticket, viewer, ct);
@@ -486,7 +512,7 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
         {
             ticket.Priority = "urgent";
             await Decide(ticket, true, true, ct);
-            TellOwner(ticket, "hide", "Several people reported it, so it is hidden until a moderator has looked at it.", now);
+            TellOwner(ticket, "hide", "Several people reported your item. We asked the product to hide it pending review.", now);
         }
         Notify(ticket, ticket.Priority);
         await Save(ct);

@@ -87,7 +87,7 @@ const known: PlacedAction[] = [
     id: 'hold',
     place: 'handling',
     name: $localize`Place hold`,
-    hint: $localize`Record the authority, scope and next review date for preservation.`,
+    hint: $localize`Record the authority, scope and next review date. This hold preserves the Support case only. Arrange any necessary holds with other services separately.`,
   },
   {
     id: 'release',
@@ -96,10 +96,17 @@ const known: PlacedAction[] = [
     hint: $localize`Confirm the authority to end preservation and explain your decision.`,
   },
   {
+    id: 'earlier-receipt',
+    place: 'task',
+    name: $localize`Record earlier receipt`,
+    label: $localize`Private reason and reference`,
+    hint: $localize`Enter when the original email arrived, before this case was opened. Explain how you confirmed the time. Pending deadlines can only move earlier.`,
+  },
+  {
     id: 'verify',
     place: 'task',
     name: $localize`Record verification`,
-    hint: $localize`Explain which checks you completed. Do not include identity documents or credentials.`,
+    hint: $localize`Describe the request and how you verified the applicant’s authority. Do not include identity documents or credentials.`,
   },
   {
     id: 'verify-erasure',
@@ -157,11 +164,19 @@ function step(id: string): PlacedAction | null {
         hint: $localize`Record the authority and expected action. For restoration enter the earliest approved time for independent review. No automatic restoration occurs.`,
       };
     case 'complete':
+      if (name === 'removal')
+        return {
+          id,
+          place: 'task',
+          name: $localize`Close removal task`,
+          label: $localize`Private findings or reason`,
+          hint: $localize`Before verifying removal, check the player, direct links, files, caches and previews. Record what you checked and the results, or explain why removal does not apply. Leave this task open if access remains.`,
+        };
       return {
         id,
         place: 'task',
         name: $localize`Close ${name} task`,
-        hint: $localize`Record the outcome and evidence reference. Closing a task leaves any restriction in place.`,
+        hint: completionHint(name),
       };
     case 'check':
       return {
@@ -174,17 +189,46 @@ function step(id: string): PlacedAction | null {
       return {
         id,
         place: 'task',
-        name: $localize`Confirm ${name}`,
-        hint: $localize`Record the receipt and outcome, or explain why this processor is outside scope. Preserve any hold. Do not include customer data.`,
+        name: $localize`Confirm ${processorName(name)}`,
+        label: $localize`Private outcome or reason for exclusion`,
+        hint: processorHint(name),
       };
     case 'failed':
       return {
         id,
         place: 'task',
-        name: $localize`Report failure at ${name}`,
+        name: $localize`Report failure at ${processorName(name)}`,
         hint: $localize`Record the failure and next step. This alerts the duty reviewer and keeps the request open.`,
       };
     default:
       return null;
+  }
+}
+
+function completionHint(name: string): string {
+  switch (name) {
+    case 'notice':
+      return $localize`Contact guests manually using the contact they supplied. Record how and when you notified the requester, or explain why notice does not apply. Closing this task sends no message.`;
+    case 'copies':
+      return $localize`Record where you looked for identical copies, what you found and what you removed, or explain why a search does not apply.`;
+    default:
+      return $localize`Record the outcome and evidence reference, or explain why the task does not apply. Closing a task leaves any restriction in place.`;
+  }
+}
+
+function processorName(name: string): string {
+  if (name === 'service-records') return $localize`service records`;
+  if (name === 'external-copies') return $localize`external copies`;
+  return name;
+}
+
+function processorHint(name: string): string {
+  switch (name) {
+    case 'service-records':
+      return $localize`Identify affected accounts and products by opaque reference. Record the export, correction or other requested outcome, or explain exclusions. For deletion, check each product’s ErasedAt separately from identity cleanup. Omit personal data.`;
+    case 'external-copies':
+      return $localize`Check relevant processors, backups, holds and exceptions for the requested action. Record outcomes by opaque reference or explain exclusions. A Support hold does not pause deletion elsewhere. Omit personal data.`;
+    default:
+      return $localize`Record the receipt and outcome, or explain why this processor is outside scope. Preserve any hold. Do not include customer data.`;
   }
 }

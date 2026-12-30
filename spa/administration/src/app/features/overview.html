@@ -6,19 +6,19 @@
 </div>
 
 @if (casesEnabled) {
-  <section class="section" aria-labelledby="open-cases">
+  <section class="section" aria-labelledby="attention-cases">
     <div class="section-header">
-      <h2 class="section-title" id="open-cases" i18n>Open cases</h2>
+      <h2 class="section-title" id="attention-cases" i18n>Cases needing attention</h2>
       <a class="btn btn-secondary btn-sm" routerLink="/cases" i18n>All cases</a>
     </div>
-    @if (open.error(); as detail) {
+    @if (attention.error(); as detail) {
       <app-load-error
         message="Could not load the cases."
         i18n-message
         [detail]="detail"
-        (retry)="open.load()"
+        (retry)="attention.load()"
       />
-    } @else if (open.loading()) {
+    } @else if (attention.loading()) {
       <p class="card flex items-center gap-3 text-sm text-fg-2" role="status">
         <span class="spinner spinner-sm" aria-hidden="true"></span>
         <ng-container i18n>Loading cases…</ng-container>

@@ -11,8 +11,11 @@ public sealed record CaseAction(Guid RequestId, int Revision, string Action, str
     public string? ItemId { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public DateTimeOffset? Deadline { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? RemovalOutcome { get; init; }
 }
 public sealed record DutyView(string Duty, DateTime DueAt);
+public sealed record ItemDecisionView(bool Hidden, long Position, DateTime At, string Status);
 public sealed record ProductNotice(Guid RequestId, string Reporter, string Category, string? Reason,
     string Kind, string ItemId, string Version, string Author, bool MembershipChecked, string? Summary, ReportedCopy? Copy = null);
 public sealed record MessageView(string Author, string Message, DateTime At)
@@ -30,6 +33,8 @@ public sealed record CaseView(Guid Id, string Instance, string Kind, string Refe
     public DutyView[]? Duties { get; init; }
     // For a reviewer who opens one case: the app sent a copy of what was reported.
     public bool? HasCopies { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ItemDecisionView? ItemDecision { get; init; }
 }
 
 public sealed class SupportCase

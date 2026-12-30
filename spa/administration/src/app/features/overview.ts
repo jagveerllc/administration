@@ -26,12 +26,12 @@ export class Overview {
   protected readonly casesEnabled = (inject(PLATFORM_CONFIG).settings as Settings).casesEnabled;
   protected readonly grouped = grouped;
 
-  protected readonly open = pagedList<StaffCase>({
-    fetch: () => this.cases.list('open'),
+  protected readonly attention = pagedList<StaffCase>({
+    fetch: () => this.cases.list('attention'),
     noun: [$localize`case`, $localize`cases`],
   });
   /** The server lists what is due first. */
-  protected readonly first = computed(() => this.open.items().slice(0, SHOWN));
+  protected readonly first = computed(() => this.attention.items().slice(0, SHOWN));
 
   /** The tabs in which something waits, or that couldn't be asked. */
   protected readonly queues = computed(() =>
@@ -45,7 +45,7 @@ export class Overview {
   );
 
   constructor() {
-    if (this.casesEnabled) void this.open.load();
+    if (this.casesEnabled) void this.attention.load();
     // What was decided elsewhere since. On the first visit there is no service yet, and each is counted as it answers.
     void this.services.count();
   }

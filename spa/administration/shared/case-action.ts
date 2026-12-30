@@ -48,6 +48,7 @@ export class CaseActionForm {
   );
   protected readonly duty = linkedSignal(() => this.deadlines()[0] ?? '');
   protected readonly deadline = signal('');
+  protected readonly outcome = signal<CaseChange['removalOutcome']>(undefined);
   protected readonly message = signal('');
   protected readonly busy = signal(false);
   protected readonly pending = signal<CaseChange | null>(null);
@@ -56,12 +57,20 @@ export class CaseActionForm {
   protected readonly scheduling = computed(
     () => this.staff() && this.action().id.startsWith('deadline/')
   );
+  protected readonly earlier = computed(
+    () => this.staff() && this.action().id === 'earlier-receipt'
+  );
+  protected readonly removing = computed(
+    () => this.staff() && this.action().id === 'complete/removal'
+  );
   protected readonly ready = computed(() => {
     const message = this.message().trim();
     return (
       !!this.pending() ||
       (!!message &&
         message.length <= 2000 &&
+        (!this.removing() || !!this.outcome()) &&
+        (!this.earlier() || Date.parse(this.deadline()) < Date.parse(this.record().receivedAt)) &&
         (!this.linking() || (!!this.targetKind() && !!this.targetId().trim())) &&
         (!this.scheduling() ||
           (this.deadlines().includes(this.duty()) && Number.isFinite(Date.parse(this.deadline())))))
@@ -82,7 +91,10 @@ export class CaseActionForm {
     const change = this.pending() ?? {
       requestId: crypto.randomUUID(),
       action: this.scheduling() ? this.duty() : action.id,
-      ...(this.scheduling() && { deadline: new Date(this.deadline()).toISOString() }),
+      ...(this.removing() && { removalOutcome: this.outcome() }),
+      ...((this.scheduling() || this.earlier()) && {
+        deadline: new Date(this.deadline()).toISOString(),
+      }),
       ...(this.linking() && {
         itemKind: this.targetKind(),
         itemId: this.targetId().trim().toLowerCase(),

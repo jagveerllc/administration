@@ -101,8 +101,22 @@ public sealed class AppealTests
         Assert.Equal(2, (await reviewer.GetFromJsonAsync<CasePage>("/api/cases"))!.Items.Length);
         (await Staff(reviewer, first, 1, "restrict")).EnsureSuccessStatusCode();
         (await Staff(reviewer, second, 1, "restrict")).EnsureSuccessStatusCode();
+        async Task<ItemDecisionView?> Decision(Guid id) =>
+            (await reviewer.GetFromJsonAsync<CaseView>($"/api/cases/{id}"))!.ItemDecision;
+        Assert.True(await Decision(first) is { Position: 2, Hidden: true, Status: "waiting" });
+        Assert.DoesNotContain("itemDecision", await deputy.GetStringAsync($"/api/cases/{first}"));
+        Assert.DoesNotContain("itemDecision", await reviewer.GetStringAsync("/api/cases?status=closed"));
+        var feed = $"/internal/support/v1/{queue}";
+        var epoch = (await machine.GetFromJsonAsync<JsonElement>(feed + "/decisions?after=0")).GetProperty("epoch").GetGuid();
+        async Task Acknowledge(int position) =>
+            (await machine.PostAsJsonAsync(feed + "/acknowledge", new { epoch, position })).EnsureSuccessStatusCode();
+        await Acknowledge(1);
+        Assert.Equal("waiting", (await Decision(first))!.Status);
+        await Acknowledge(2);
+        Assert.Equal("acknowledged", (await Decision(first))!.Status);
         Assert.Equal(2, (await History()).Items.Length);
         var view = await MemberAction(first, member);
+        Assert.Null(view.ItemDecision);
         Assert.Equal("Decision for the owner", Assert.Single(view.Messages).Message);
         var appeal = new CaseAction(Guid.NewGuid(), view.Revision, "appeal", "Private defense");
         accounts.IsOwner = false;
@@ -121,15 +135,61 @@ public sealed class AppealTests
         Assert.DoesNotContain((await MemberAction(first, member)).Messages, m => m.Message.Contains("reporter information"));
         Assert.Equal(HttpStatusCode.Forbidden, (await Staff(reviewer, first, requested.Revision, "overturn")).StatusCode);
         (await Staff(deputy, first, requested.Revision, "overturn")).EnsureSuccessStatusCode();
+        Assert.True(await Decision(second) is { Position: 3, Hidden: true, Status: "waiting" });
         var remaining = await MemberAction(second, member, appeal with { RequestId = Guid.NewGuid() });
         (await Staff(deputy, second, remaining.Revision, "overturn")).EnsureSuccessStatusCode();
+        Assert.True(await Decision(first) is { Position: 4, Hidden: false, Status: "waiting" });
+        await Acknowledge(4);
+        Assert.True(await Decision(first) is { Position: 4, Hidden: false, Status: "acknowledged" });
         await using var db = app.Database();
         var events = await db.Decisions.Where(d => d.Instance == queue).OrderBy(d => d.Position).Select(d => d.Hidden).ToListAsync();
         Assert.Equal([true, true, true, false], events);
     }
 
     [Fact]
-    public async Task An_author_hears_that_reports_hid_an_item_and_that_it_is_visible_again()
+    public async Task A_custodian_only_sees_progress_for_the_matching_item_and_a_consistent_queue_head()
+    {
+        var queue = "feed-" + Guid.NewGuid().ToString("N");
+        await using var app = new ConsoleFactory { UseCases = true, Queue = queue };
+        using var reviewer = app.Connect("reviewer");
+        await using var db = app.Database();
+        var at = DateTime.UtcNow;
+        var ticket = new SupportCase
+        {
+            Instance = queue, Kind = "report", Reference = "notice/42", ItemKind = "notice",
+            ItemId = "42", ItemVersion = "v1", ReceivedAt = at
+        };
+        db.Cases.Add(ticket);
+        ItemDecision Event(string instance, long position, string kind, string id) => new()
+        {
+            Instance = instance, Position = position, Kind = kind, ItemId = id, Version = "v2",
+            CaseId = Guid.NewGuid(), Hidden = true, Temporary = false, At = at
+        };
+        db.Decisions.AddRange(Event(queue, 2, "comment", "42"), Event(queue, 3, "notice", "43"),
+            Event(queue + "-other", 4, "notice", "42"));
+        db.Heads.Add(new DecisionHead { Instance = queue + "-other", Position = 4, Acknowledged = 4 });
+        async Task<ItemDecisionView?> Read()
+        {
+            await db.SaveChangesAsync();
+            return (await reviewer.GetFromJsonAsync<CaseView>($"/api/cases/{ticket.Id}"))!.ItemDecision;
+        }
+        Assert.Null(await Read());
+        db.Decisions.Add(Event(queue, 1, "notice", "42"));
+        Assert.True(await Read() is { Position: 1, Status: "unknown" });
+        var head = new DecisionHead { Instance = queue, Position = 0 };
+        db.Heads.Add(head);
+        Assert.Equal("unknown", (await Read())!.Status);
+        head.Position = 3;
+        head.Acknowledged = 4;
+        Assert.Equal("unknown", (await Read())!.Status);
+        head.Acknowledged = -1;
+        Assert.Equal("unknown", (await Read())!.Status);
+        head.Acknowledged = 2;
+        Assert.True(await Read() is { Position: 1, Status: "acknowledged" });
+    }
+
+    [Fact]
+    public async Task An_author_hears_what_was_requested_without_any_claim_about_serving()
     {
         var queue = "author-" + Guid.NewGuid().ToString("N");
         var author = queue + "author";
@@ -148,13 +208,15 @@ public sealed class AppealTests
             cases.Add((await result.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid());
         }
         var hidden = Assert.Single((await member.GetFromJsonAsync<CasePage>("/api/support/cases"))!.Items);
-        Assert.Contains("hidden until a moderator", Assert.Single(hidden.Messages).Message);
+        Assert.Equal("Several people reported your item. We asked the product to hide it pending review.",
+            Assert.Single(hidden.Messages).Message);
+        Assert.DoesNotContain("itemDecision", await member.GetStringAsync($"/api/support/cases/{hidden.Id}"));
         Assert.Empty(hidden.Actions);
 
         (await reviewer.PostAsJsonAsync($"/api/cases/{cases[0]}/actions",
             new CaseAction(Guid.NewGuid(), 1, "restore", "Thank you, but this is fine"))).EnsureSuccessStatusCode();
         var shown = Assert.Single((await member.GetFromJsonAsync<CasePage>("/api/support/cases"))!.Items);
-        Assert.Equal(["It is visible again."], shown.Messages.Skip(1).Select(m => m.Message[^20..]));
+        Assert.Equal("After review, we asked the product to restore your item.", Assert.Single(shown.Messages.Skip(1)).Message);
         Assert.Equal("closed", shown.Status);
 
         // Each notice finds the one entry it is about, and with it whom to tell.

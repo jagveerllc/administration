@@ -13,8 +13,8 @@
   <fieldset class="space-y-5" [disabled]="!!pending()">
     @if (danger()) {
       <p class="notice notice-warning" i18n>
-        If someone is in immediate danger, contact local emergency services now. Do not download or
-        share images of abuse.
+        If someone is in immediate danger, contact local emergency services now. This form is not
+        monitored in real time. Do not download or share images of abuse.
       </p>
     }
     <div>
@@ -74,17 +74,20 @@
               service.</ng-container
             >
           }
-          @case ('intimate-imagery') {
-            <ng-container i18n
-              >Describe where to find the content, explain why it was shared without consent and
-              include your signature and authority to act. Do not send the images.</ng-container
-            >
-          }
           @default {
             <ng-container i18n
               >Describe the issue and tell us what you’d like the team to do.</ng-container
             >
           }
+        }
+        @if (kind() === 'intimate-imagery' || additional().includes('intimate-imagery')) {
+          <span class="mt-2 block" aria-live="polite" i18n>
+            For intimate images, include a link or enough detail to find the picture or video. State
+            that you believe in good faith it was published without consent. Include your full name
+            as a signature and a way to reach you. If writing for someone else, explain your
+            authority to act. Send what you can even if some details are missing. Do not send the
+            picture or video itself.
+          </span>
         }
       </p>
       <textarea

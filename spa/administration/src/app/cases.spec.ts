@@ -3,7 +3,7 @@ import type { TestSite } from '../../shared/testing';
 import { openConsole } from './testing';
 
 const id = '12345678-0000-4000-8000-abc123abc123';
-const list = '/api/cases?status=open';
+const list = '/api/cases?status=attention';
 const one = '/api/cases/' + id;
 const act = one + '/actions';
 const receivedAt = '2028-03-04T08:00:00Z';
@@ -49,28 +49,49 @@ describe('The cases in the console', () => {
   it('isn’t there when the installation has no cases', async () => {
     site = await openConsole({ path: '/' });
     expect(site.has('Cases', 'header')).toBe(false);
-    expect(site.text).not.toContain('Open cases');
+    expect(site.text).not.toContain('Cases needing attention');
   });
 
-  it('begins with what is open, names each service and says when a case is due', async () => {
+  it('includes closed cases with pending deadlines on the overview too', async () => {
+    site = await openConsole({ casesEnabled: true, path: '/' });
+    await site.answer(list, {
+      items: [{ ...record, status: 'closed', dueAt: '2020-01-01T00:00:00Z' }],
+    });
+    expect(site.text).toContain('Cases needing attention');
+    expect(site.text).toContain('Overdue');
+  });
+
+  it('begins with cases needing attention, including closed cases with work left', async () => {
     const dueAt = '2031-04-05T09:00:00Z';
     await cases({
       items: [
         { ...record, dueAt, assignee: 'person-1' },
-        { ...record, id: id.slice(0, -1) + '4', instance: 'west', dueAt: '2020-01-01T00:00:00Z' },
+        {
+          ...record,
+          id: id.slice(0, -1) + '4',
+          instance: 'west',
+          status: 'closed',
+          dueAt: '2020-01-01T00:00:00Z',
+        },
         { ...record, id: id.slice(0, -1) + '5', priority: 'urgent' },
       ],
     });
     const rows = [...site.root.querySelectorAll('app-case-row')].map((row) => row.textContent);
+    expect(site.root.querySelector<HTMLSelectElement>('#status')?.selectedOptions[0].text).toBe(
+      'Needs attention'
+    );
     expect(rows[0]).toContain('East Observatory');
     expect(rows[0]).toContain('Assigned to you');
     expect(rows[0]).toContain('Due Apr 5');
     expect(rows[1]).toContain('West Observatory');
+    expect(rows[1]).toContain('Closed');
     expect(rows[1]).toContain('Overdue: ');
     expect(rows[2]).toContain('Received Mar 4');
     expect(rows[2]).toContain('Urgent');
     await site.fill('#queue', 'west');
     await site.answer(list + '&instance=west', { items: [], queues });
+    await site.fill('#status', 'open');
+    await site.answer('/api/cases?status=open&instance=west', { items: [], queues });
     await site.fill('#status', '');
     await site.answer('/api/cases?instance=west', { items: [], queues });
     expect(site.text).toContain('No cases match these filters');
@@ -120,6 +141,95 @@ describe('The cases in the console', () => {
     expect(site.text).toContain('Reply to the content owner');
     expect(site.text).toContain('Never identify the reporter.');
     expect(site.text).not.toContain('The applicant will see this message.');
+  });
+
+  it('shows the latest item decision independently of case actions and actual access', async () => {
+    const decision = { hidden: true, at: receivedAt, position: 42, status: 'waiting' };
+    await open({ status: 'closed', itemDecision: decision });
+    expect(site.text).toContain('Hide requested');
+    expect(site.text).toContain('Waiting');
+    expect(site.text).toContain('Feed position 42');
+    expect(site.text).toContain('player, direct links');
+    await site.press('Refresh');
+    await site.answer(one, { ...record, itemDecision: { ...decision, status: 'acknowledged' } });
+    expect(site.text).toContain('Acknowledged');
+    await site.press('Refresh');
+    await site.answer(one, {
+      ...record,
+      itemDecision: { ...decision, hidden: false, status: 'unknown' },
+    });
+    expect(site.text).toContain('Restore requested');
+    expect(site.text).toContain('Unknown');
+    await site.press('Refresh');
+    await site.answer(one, record);
+    expect(site.text).not.toContain('Feed position');
+  });
+
+  it('records an earlier email receipt in UTC with a reason and no duty selector', async () => {
+    await open({ actions: ['earlier-receipt', 'deadline/filing', 'complete/notice'] });
+    expect(site.text).toContain('Review this report today');
+    await site.press('Record earlier receipt');
+    expect(site.root.querySelector('[role="dialog"] select')).toBeNull();
+    const due = '[role="dialog"] input[name="due"]';
+    const submit = site.control('Record earlier receipt', '.dialog-footer');
+    await site.fill(due, '2028-03-06T09:00');
+    await site.fill('[role="dialog"] textarea', 'Confirmed in mailbox');
+    expect(submit.disabled).toBe(true);
+    const earlier = '2028-03-01T09:00';
+    await site.fill(due, earlier);
+    await site.press('Record earlier receipt', '.dialog-footer');
+    const post = site.http.expectOne(act);
+    expect(post.request.body).toMatchObject({
+      action: 'earlier-receipt',
+      deadline: new Date(earlier).toISOString(),
+      message: 'Confirmed in mailbox',
+    });
+    post.flush({ ...record, actions: ['complete/notice'], revision: 2 });
+    await site.settle();
+    await site.press('Close notice task');
+    expect(site.text).toContain('Contact guests manually');
+  });
+
+  it.each([
+    ['serving-checked', 'All paths returned 404'],
+    ['not-applicable', 'Item belongs to a different service'],
+  ])(
+    'requires a %s outcome and private findings to close removal',
+    async (removalOutcome, message) => {
+      await open({ actions: ['complete/removal'] });
+      await site.press('Close removal task');
+      const submit = site.control('Close removal task', '.dialog-footer');
+      await site.fill('[role="dialog"] textarea', message);
+      expect(submit.disabled).toBe(true);
+      await site.fill('[role="dialog"] select', removalOutcome);
+      await site.press('Close removal task', '.dialog-footer');
+      expect(site.http.expectOne(act).request.body).toMatchObject({
+        action: 'complete/removal',
+        message,
+        removalOutcome,
+      });
+    }
+  );
+
+  it('explains both private checks and keeps their configured processor IDs', async () => {
+    await open({
+      kind: 'privacy',
+      actions: ['confirm/service-records', 'confirm/external-copies'],
+    });
+    await site.press('Confirm service records');
+    expect(site.text).toContain('ErasedAt separately from identity cleanup');
+    await site.fill('[role="dialog"] textarea', 'Checked export ref 12');
+    await site.press('Confirm service records', '.dialog-footer');
+    const post = site.http.expectOne(act);
+    expect(post.request.body.action).toBe('confirm/service-records');
+    post.flush({ ...record, kind: 'privacy', actions: ['confirm/external-copies'], revision: 2 });
+    await site.settle();
+    await site.press('Confirm external copies');
+    expect(site.text).toContain('processors, backups, holds and exceptions');
+    expect(site.text).toContain('explain exclusions');
+    await site.fill('[role="dialog"] textarea', 'Excluded under retention rule 8');
+    await site.press('Confirm external copies', '.dialog-footer');
+    expect(site.http.expectOne(act).request.body.action).toBe('confirm/external-copies');
   });
 
   it('keeps a draft of the answer out of the private note', async () => {
@@ -206,7 +316,7 @@ describe('The cases in the console', () => {
     await site.press('Reload case');
     await site.answer(one, { ...record, actions: ['release'], held: true });
     expect(site.root.querySelector('[role="dialog"]')).toBeNull();
-    expect(site.text).toContain('nothing of this case may be deleted');
+    expect(site.text).toContain('does not pause deletion in other services');
     expect(site.has('Release hold')).toBe(true);
   });
 

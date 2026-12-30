@@ -64,6 +64,7 @@ public sealed class SurfaceTests
         {
             ["ADMINISTRATION_SURFACE"] = surface,
             ["Support:PrivacyUrl"] = "https://example.test/privacy",
+            ["Support:IntimateImageFollowUpHours"] = "48",
             ["Support:HistoryOnly:0"] = "unlisted",
             // A queue of the console's that the public site doesn't offer.
             ["Support:Queues:1:Id"] = "unlisted",
@@ -95,6 +96,7 @@ public sealed class SurfaceTests
         Assert.Equal(HttpStatusCode.NotFound, (await members.Connect("reviewer").GetAsync("/api/cases")).StatusCode);
         var kept = members.Services.GetRequiredService<SupportSettings>();
         Assert.True(kept.Public);
+        Assert.Equal(48, kept.IntimateImageFollowUpHours);
         Assert.Null(kept.Review);
         Assert.All(kept.Queues, q => Assert.True(q.ServiceKey == null && q.Reviewers.Length == 0 && q.ItemOrigin == null));
         Assert.Empty(members.Services.GetRequiredService<Registration>().Providers);

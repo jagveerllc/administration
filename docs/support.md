@@ -96,8 +96,12 @@ The client polls `decisions` in order, commits visibility and position, then cal
 Track both positions per instance. Stop rollout if a page is missing, an epoch changes or enforcement
 cannot be proven on every serving path. Freeze writes, reconcile effective restrictions and restore
 the matching database before resuming. Never clear a cursor on a serving deployment to skip a gap.
-Three distinct ordinary reports hide an item for a while and require human review. Whoever published it finds
-the case in Support, gets a notice, and another one when it is visible again. Profiles and agents are exempt. Independent legal restrictions survive another case's successful appeal.
+Three distinct ordinary reports request a temporary hide and require human review. Whoever published it
+finds the case and notices about requested changes in Support. Profiles and agents are exempt from that threshold.
+Independent legal restrictions survive another case's successful appeal. In private case detail a custodian
+can see the latest effective decision for the item across all cases and whether the consumer acknowledged
+its position. Reopen the case to refresh. If the position is unknown, investigate the feed before relying on it.
+Check the public page, player, direct files and previews separately. Acknowledgment only shows feed progress.
 
 ### What was reported
 
@@ -158,6 +162,12 @@ Rehearse deletion and hold restoration before enabling any retention policy.
 
 ## Privacy requests
 
+Two optional manual steps have guidance in the operator console. Use `service-records` to record
+the outcome for Accounts, the identity issuer and each affected service. Use `external-copies` to
+record applicable processor, backup, preservation and retention outcomes. Enter a private receipt
+reference or a reason for excluding an inapplicable step. Neither step runs an erasure. Review
+already verified open cases manually when adding these steps, as the original checklist stays in effect.
+
 Before verification, the applicant can correct the contact email on a privacy case or withdraw
 a standalone request. A parallel safety or legal concern keeps its own clock. Withdrawal cannot
 erase a hold. Signed-in Team owners can select **Track a request** to access an eligible decision by its case ID.
@@ -178,7 +188,7 @@ a service or moving case material. Keep custody and approval records separate fr
 
 ## Acknowledging urgent work
 
-For an urgent or overdue alert choose **Assign to me** after receiving the alert. If nobody
+For an urgent or overdue alert choose **Assign to me** after receiving the alert. With several reviewers, if nobody
 claims or closes it within five minutes the worker queues a `deputy` notice, even if the first
 page was accepted by the relay. An appeal starts its own triage clock. An earlier triage alert
 stays closed, while each unresolved duty still needs acknowledgment. The desk shows the next
@@ -226,6 +236,20 @@ Use a staff note for confidential details. Never paste reporter contact informat
 
 ## Tracking separate obligations
 
+The private console defaults to **Needs attention** (`GET /api/cases?status=attention`). It includes
+every open case and closed cases with pending tasks. The explicit Open filter and the unfiltered
+API keep their original behavior. Assigning a case acknowledges an alert without completing the work.
+
+Set `Support.IntimateImageFollowUpHours` on both surfaces to schedule removal, identical-copy search
+and notice checks at intake for any request including intimate imagery. This is off by default.
+Choose an internal interval in hours, for example 48. Triage remains urgent. Review promptly, even
+for incomplete requests. Record earlier email receipt if applicable. This can only shorten deadlines,
+using the original interval even after a settings change. Review earlier cases manually.
+Record the serving checks or explain why removal does not apply. The API requires
+`removalOutcome` of `serving-checked` or `not-applicable` and a private explanation to complete an
+automatically scheduled removal. Contact guests manually when required. Do not assume a public reply
+sent them an email.
+
 Specialists can enter an absolute due time and the reason for a notice, removal, copies search,
 filing, preservation, rights request or proposed restoration. Use the approved legal calendar and
 record the evidence reference. The UI converts the reviewer's local time to UTC. The earliest open
@@ -240,7 +264,7 @@ content. A different specialist who did not make the restriction must check the 
 the lift action after that date. The proposer cannot approve their own proposal. A hold or intervening
 appeal invalidates the proposal. Close the stale task with an explanation, release any hold under
 the applicable authority and reassess before proposing again. Other independent grounds continue
-to apply. Confirm the product has consumed the decision before telling the owner it is visible.
+to apply. Verify both feed acknowledgment and actual access before telling the owner it is visible.
 
 ### Checking processor receipts
 

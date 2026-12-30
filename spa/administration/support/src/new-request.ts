@@ -31,8 +31,10 @@ export class NewRequest {
   protected readonly contact = signal('');
   protected readonly representative = signal(false);
   protected readonly additional = signal<string[]>([]);
-  protected readonly danger = computed(() =>
-    ['threat', 'child-safety'].some((id) => [this.kind(), ...this.additional()].includes(id))
+  protected readonly danger = computed(
+    () =>
+      this.topic().group === 'safety' ||
+      this.others().some(({ group, id }) => group === 'safety' && this.additional().includes(id))
   );
   protected readonly busy = signal(false);
   protected readonly pending = signal<Intake | null>(null);

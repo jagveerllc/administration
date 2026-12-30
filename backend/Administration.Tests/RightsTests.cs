@@ -8,6 +8,48 @@ namespace Administration.Tests;
 public sealed class RightsTests
 {
     [Fact]
+    public async Task A_solo_review_keeps_both_private_checks_and_the_reason_for_an_exclusion()
+    {
+        var queue = "privacy-" + Guid.NewGuid().ToString("N");
+        await using var console = new ConsoleFactory
+        {
+            UseCases = true, Sole = true, Queue = queue, Settings = new()
+            {
+                ["Support:Queues:0:Processors:0"] = "service-records",
+                ["Support:Queues:0:Processors:1"] = "external-copies"
+            }
+        };
+        using var staff = console.Connect("reviewer");
+        await using var members = new ConsoleFactory { Public = true, UseCases = true, Queue = queue, Beside = console };
+        using var guest = members.Connect(null);
+        var intake = new Intake(queue, "privacy", null, "Correct my details", null, false,
+            Guid.NewGuid(), new string('b', 64));
+        var ticket = (await (await guest.PostAsJsonAsync("/api/support/cases", intake))
+            .Content.ReadFromJsonAsync<CaseView>())!;
+        Task<HttpResponseMessage> Send(string action, string reason) => staff.PostAsJsonAsync(
+            $"/api/cases/{ticket.Id}/actions", new CaseAction(Guid.NewGuid(), ticket.Revision, action, reason));
+        async Task Act(string action, string reason)
+        {
+            var result = await Send(action, reason);
+            result.EnsureSuccessStatusCode();
+            ticket = (await result.Content.ReadFromJsonAsync<CaseView>())!;
+        }
+        await Act("verify", "Verified representative and scope");
+        Assert.Equal(HttpStatusCode.Forbidden, (await Send("resolve", "Too early")).StatusCode);
+        await Act("confirm/service-records", "Updated in product, record 23");
+        Assert.Equal(HttpStatusCode.Forbidden, (await Send("dismiss", "Still too early")).StatusCode);
+        await Act("confirm/external-copies", "No external copy contains that field");
+        await Act("resolve", "Your correction is complete.");
+        Assert.Contains(ticket.Messages, m => m.Message.Contains("No external copy"));
+        guest.DefaultRequestHeaders.Add("X-Case-Key", intake.AccessKey);
+        var visible = await guest.GetStringAsync($"/api/support/cases/{ticket.Id}");
+        Assert.Contains("Your correction is complete.", visible);
+        Assert.DoesNotContain("record 23", visible);
+        Assert.DoesNotContain("external-copies", visible);
+        Assert.DoesNotContain("No external copy", visible);
+    }
+
+    [Fact]
     public async Task Incomplete_processor_checks_cannot_be_bypassed_through_dismissal()
     {
         var queue = "privacy-" + Guid.NewGuid().ToString("N");

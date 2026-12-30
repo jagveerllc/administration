@@ -14,25 +14,6 @@ import { kindGroups, kinds } from '../../shared/case';
         <p class="page-subtitle" i18n>Choose a topic. You don’t need an account.</p>
       </div>
     </div>
-    <p class="notice notice-warning mb-8">
-      <svg
-        fill="none"
-        viewBox="0 0 24 24"
-        stroke="currentColor"
-        stroke-width="1.6"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        aria-hidden="true"
-      >
-        <path
-          d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126ZM12 15.75h.007v.008H12v-.008Z"
-        />
-      </svg>
-      <span i18n
-        >If someone is in immediate danger, contact local emergency services now. This form is not
-        monitored in real time.</span
-      >
-    </p>
     <div class="space-y-8">
       @for (group of groups; track group.id) {
         <section [attr.aria-labelledby]="group.id">

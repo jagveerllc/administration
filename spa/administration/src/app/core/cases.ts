@@ -17,6 +17,12 @@ export interface StaffCase extends Case {
   representative: boolean;
   priority: string;
   hasCopies?: boolean;
+  itemDecision?: {
+    hidden: boolean;
+    position: number;
+    at: string;
+    status: 'waiting' | 'acknowledged' | 'unknown';
+  } | null;
 }
 
 /** What the product showed when it was reported. All of it is text from people and pictures. */
@@ -55,7 +61,7 @@ export class Cases {
   private readonly session = inject(Session);
 
   /** What the list is narrowed to. It stays while a case is open. */
-  readonly status = signal('open');
+  readonly status = signal('attention');
   readonly queue = signal('');
   readonly queues = signal<Service[]>([]);
   readonly canReadHealth = signal(false);

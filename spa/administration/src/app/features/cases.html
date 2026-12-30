@@ -49,6 +49,7 @@
           [ngModel]="cases.status()"
           (ngModelChange)="narrow({ status: $event })"
         >
+          <option value="attention" i18n>Needs attention</option>
           <option value="open" i18n>Open</option>
           @for (status of statuses; track status.id) {
             <option [value]="status.id">{{ status.name }}</option>
@@ -104,7 +105,10 @@
       </p>
     } @else {
       <div class="card empty-state" role="status">
-        @if (cases.status() === 'open' && !cases.queue()) {
+        @if (cases.status() === 'attention' && !cases.queue()) {
+          <h2 class="empty-title" i18n>No cases need attention</h2>
+          <p class="empty-text" i18n>Open cases and closed cases with pending tasks appear here.</p>
+        } @else if (cases.status() === 'open' && !cases.queue()) {
           <h2 class="empty-title" i18n>No open cases</h2>
           <p class="empty-text" i18n>New reports and requests appear here.</p>
         } @else {

@@ -1,15 +1,31 @@
 namespace Administration.Domain;
 
-// A specialist chooses each externally determined deadline. These records run independently
-// of the triage clock and survive a moderation decision, appeal or case closure.
+// Specialists choose individual deadlines. Intake can also set a conservative backstop.
+// These clocks run independently of triage and survive decisions, appeals and closure.
 public static class CaseDuties
 {
     private static readonly string[] Kinds = ["notice", "removal", "copies", "filing", "preservation", "rights", "restoration"];
+    // Each intake interval is a distinct policy. Reserve 100001–187600 so earlier
+    // receipts still use the original interval if the installation changes policy.
+    private const int IntakePolicy = 100000;
+    public const int MaxFollowUpHours = 87600;
+    private static bool FromIntake(CaseClock clock) =>
+        clock.PolicyVersion > IntakePolicy && clock.PolicyVersion <= IntakePolicy + MaxFollowUpHours;
+
+    public static void ScheduleFollowUp(this SupportCase ticket, int hours)
+    {
+        if (!ticket.Clocks.Any(c => c.Category == "intimate-imagery")) return;
+        var due = ticket.ReceivedAt.AddHours(hours);
+        foreach (var category in new[] { "duty-removal", "duty-copies", "duty-notice" })
+            ticket.Clocks.Add(new CaseClock { Category = category, DueAt = due, PolicyVersion = IntakePolicy + hours });
+        ticket.RecomputeDeadline();
+    }
+
     public static bool IsDuty(this CaseClock clock) => clock.Category.StartsWith("duty-", StringComparison.Ordinal);
     public static IEnumerable<CaseClock> Pending(this SupportCase ticket) =>
         ticket.Clocks.Where(c => c.IsDuty() && c.ClosedAt == null);
     public static bool Handles(string action) => action.StartsWith("deadline/", StringComparison.Ordinal)
-        || action.StartsWith("complete/", StringComparison.Ordinal) || action == "lift-restriction";
+        || action.StartsWith("complete/", StringComparison.Ordinal) || action is "lift-restriction" or "earlier-receipt";
 
     public static IEnumerable<string> Steps(SupportCase ticket, string subject, DateTime now, bool sole = false)
     {
@@ -17,6 +33,8 @@ public static class CaseDuties
         // After an independent appeal decision the original specialist can propose a
         // restoration. Only another eligible specialist may approve it.
         var ownAppeal = !sole && ticket.Appealed && ticket.DecidedBy == subject;
+        if (!ownAppeal && ticket.Pending().Any(FromIntake))
+            yield return "earlier-receipt";
         foreach (var kind in Kinds)
         {
             var pending = ticket.Pending().SingleOrDefault(k => k.Category == "duty-" + kind);
@@ -44,7 +62,17 @@ public static class CaseDuties
     {
         if (request.Revision != ticket.Revision) throw SupportCase.Stale();
         if (!Steps(ticket, subject, now, sole).Contains(request.Action)) throw Rejection.Unavailable();
-        if (request.Action.StartsWith("deadline/", StringComparison.Ordinal))
+        if (request.Action == "earlier-receipt")
+        {
+            // A late import can already be overdue. Preserve intake, triage and any alerts already sent.
+            if (request.Deadline is not { } receipt || receipt.UtcDateTime >= ticket.ReceivedAt)
+                throw Rejection.Invalid();
+            var clocks = ticket.Pending().Where(FromIntake).ToArray();
+            var target = receipt.UtcDateTime.AddHours(clocks.First().PolicyVersion - IntakePolicy);
+            if (clocks.Any(c => c.DueAt <= target)) throw Rejection.Invalid();
+            foreach (var clock in clocks) clock.DueAt = target;
+        }
+        else if (request.Action.StartsWith("deadline/", StringComparison.Ordinal))
         {
             if (request.Deadline is not { } due || due.UtcDateTime < ticket.ReceivedAt ||
                 due.UtcDateTime > now.AddYears(10)) throw Rejection.Invalid();
@@ -54,7 +82,11 @@ public static class CaseDuties
         {
             var lift = request.Action == "lift-restriction";
             var kind = lift ? "restoration" : request.Action[9..];
-            ticket.Pending().Single(c => c.Category == "duty-" + kind).ClosedAt = now;
+            var task = ticket.Pending().Single(c => c.Category == "duty-" + kind);
+            if (kind == "removal" && (FromIntake(task) || request.RemovalOutcome != null) &&
+                request.RemovalOutcome is not ("serving-checked" or "not-applicable"))
+                throw Rejection.Invalid();
+            task.ClosedAt = now;
             if (lift) ticket.Restriction = false;
         }
         ticket.Revision++;

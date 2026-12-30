@@ -68,12 +68,43 @@ describe('Support', () => {
   it('offers every topic without an account, and an email address beside them', async () => {
     await open();
     expect(site.root.querySelectorAll('app-topics li a')).toHaveLength(9);
+    expect(site.root.querySelector('#safety')?.textContent).toBe('Safety');
+    expect(site.root.querySelector('#data')?.textContent).toBe('Data');
+    expect(site.text).not.toContain('immediate danger');
     expect(site.has('support@example.test')).toBe(true);
     expect(site.has('My requests')).toBe(false);
     expect(site.has('Sign in')).toBe(false);
     await site.press('Technical issue', 'app-topics');
     expect(site.root.querySelector('h1')?.textContent).toBe('Technical issue');
+    expect(site.text).not.toContain('immediate danger');
     expect(value('#service')).toBe('general');
+  });
+
+  it.each(['Report content', 'Intimate images', 'Child safety', 'Threat of harm'])(
+    'shows the emergency warning inside the %s form',
+    async (topic) => {
+      await open();
+      await site.press(topic, '[aria-labelledby="safety"]');
+      expect(site.text).toContain('immediate danger');
+      expect(site.text).toContain('contact local emergency services now');
+      expect(site.text).toContain('not monitored in real time');
+      expect(site.text).toContain('Do not download or share images of abuse');
+    }
+  );
+
+  it('shows the warning on other forms only while a safety topic is selected', async () => {
+    await open('/new/privacy');
+    const topic = [...site.root.querySelectorAll('details label')].find((label) =>
+      label.textContent.includes('Child safety')
+    );
+    const checkbox = topic!.querySelector('input')!;
+    expect(site.text).not.toContain('immediate danger');
+    checkbox.click();
+    await site.settle();
+    expect(site.text).toContain('immediate danger');
+    checkbox.click();
+    await site.settle();
+    expect(site.text).not.toContain('immediate danger');
   });
 
   it('treats what a link brings as text, and never takes a key from it', async () => {
@@ -104,6 +135,33 @@ describe('Support', () => {
     expect(value('#service')).toBe('general');
   });
 
+  it.each(['intimate-imagery', 'report'])(
+    'allows incomplete intimate image reports via %s',
+    async (kind) => {
+      await open('/new/' + kind);
+      if (kind === 'report') {
+        expect(site.text).not.toContain('believe in good faith');
+        const topic = [...site.root.querySelectorAll('details label')].find((label) =>
+          label.textContent.includes('Intimate images')
+        );
+        topic!.querySelector('input')!.click();
+        await site.settle();
+      }
+      expect(site.text).toContain('believe in good faith');
+      expect(site.text).toContain('full name as a signature');
+      expect(site.text).toContain('Do not send the picture or video');
+      expect(site.root.querySelector('input[type="file"]')).toBeNull();
+      await site.fill('#details', 'Please help');
+      await site.press('Submit request');
+      expect(site.http.expectOne(api).request.body).toMatchObject({
+        kind,
+        categories: kind === 'report' ? ['intimate-imagery'] : [],
+        contact: null,
+        reference: '',
+      });
+    }
+  );
+
   it('sends a request again exactly as it was, and shows its receipt and nothing of the staff', async () => {
     await open('/?kind=report');
     await site.fill('#details', 'Need assistance');
@@ -115,11 +173,24 @@ describe('Support', () => {
     await site.press('Retry request');
     const retry = site.http.expectOne(api);
     expect(retry.request.body).toEqual(first.request.body);
-    retry.flush(ticket);
+    retry.flush({
+      ...ticket,
+      actions: [
+        ...ticket.actions,
+        'confirm/service-records',
+        'confirm/external-copies',
+        'earlier-receipt',
+      ],
+      itemDecision: { hidden: true, status: 'waiting', at, position: 42 },
+    });
     await site.settle();
     expect(site.text).toContain('Request received');
     expect(site.text).toContain(id);
     expect(site.text).not.toContain('Staff only');
+    expect(site.text).not.toContain('service records');
+    expect(site.text).not.toContain('external copies');
+    expect(site.text).not.toContain('Record earlier receipt');
+    expect(site.text).not.toContain('Hide requested');
     expect(site.text).toContain('<img src="bad">');
     expect(site.root.querySelector('img[src="bad"]')).toBeNull();
     expect(site.text.toLowerCase()).not.toContain('restrict');

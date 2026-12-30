@@ -47,8 +47,16 @@
           }
         </select>
       </div>
+    }
+    @if (scheduling() || earlier()) {
       <div>
-        <label class="label" [for]="form + '-due'" i18n>Deadline in your local time</label>
+        <label class="label" [for]="form + '-due'">
+          @if (earlier()) {
+            <ng-container i18n>Original email receipt in your local time</ng-container>
+          } @else {
+            <ng-container i18n>Deadline in your local time</ng-container>
+          }
+        </label>
         <input
           class="input"
           name="due"
@@ -61,6 +69,26 @@
         @if (deadline()) {
           <p class="hint">{{ deadline() | date: 'medium' : 'UTC' }} UTC</p>
         }
+        @if (earlier()) {
+          <p class="hint" i18n>Use a time before {{ record().receivedAt | date: 'medium' }}.</p>
+        }
+      </div>
+    }
+    @if (removing()) {
+      <div>
+        <label class="label" [for]="form + '-outcome'" i18n>Outcome</label>
+        <select
+          class="select"
+          name="outcome"
+          [id]="form + '-outcome'"
+          [(ngModel)]="outcome"
+          [disabled]="!!pending()"
+          required
+        >
+          <option [ngValue]="undefined" disabled i18n>Select an outcome</option>
+          <option value="serving-checked" i18n>Serving checked</option>
+          <option value="not-applicable" i18n>Does not apply</option>
+        </select>
       </div>
     }
     <div>

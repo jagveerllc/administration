@@ -20,6 +20,7 @@ public sealed class SupportSettings
     // An installation with one reviewer has nobody else to decide an appeal, or about that person's own content.
     public bool SoleReviewer { get; init; }
     public int? RetentionDays { get; init; }
+    public int? IntimateImageFollowUpHours { get; init; }
     public string? MemberClientId { get; init; }
     public string MemberAudience { get; init; } = "support-api";
     public string[] HistoryOnly { get; init; } = [];
@@ -32,6 +33,7 @@ public sealed class SupportSettings
     public SupportSettings ForMembers() => new()
     {
         Enabled = Enabled, Public = true, FallbackEmail = FallbackEmail, TermsUrl = TermsUrl, PrivacyUrl = PrivacyUrl,
+        IntimateImageFollowUpHours = IntimateImageFollowUpHours,
         Ownership = Ownership, MemberClientId = MemberClientId, MemberAudience = MemberAudience, HistoryOnly = HistoryOnly,
         Queues = [.. Queues.Where(q => !HistoryOnly.Contains(q.Id)).Select(q => new CaseQueue { Id = q.Id, Name = q.Name })]
     };
@@ -60,6 +62,7 @@ public sealed class SupportSettings
                 keys.Add(Convert.ToHexString(bytes[..length]));
         }
         Require(RetentionDays is null or >= 90 and <= 3650);
+        Require(IntimateImageFollowUpHours is null or >= 1 and <= CaseDuties.MaxFollowUpHours);
         Require(!Public || DispatchUrl == null && DispatchKey == null && RetentionDays == null && !SoleReviewer);
         Require(!DispatchRecipients || DispatchUrl != null);
         Require(!SoleReviewer || Queues.SelectMany(q => q.Reviewers).Distinct().Count() == 1);
