@@ -174,13 +174,10 @@
           @if (item.itemDecision; as decision) {
             <p class="mt-2 text-sm">
               @if (decision.hidden) {
-                <ng-container i18n>Hidden</ng-container>
+                <ng-container i18n>Hidden since {{ decision.at | date: 'medium' }}</ng-container>
               } @else {
-                <ng-container i18n>Visible</ng-container>
+                <ng-container i18n>Visible since {{ decision.at | date: 'medium' }}</ng-container>
               }
-              <span class="text-fg-3">
-                <ng-container i18n>since {{ decision.at | date: 'medium' }}</ng-container>
-              </span>
             </p>
             @if (decision.status === 'waiting') {
               <p class="notice notice-warning mt-3 p-3" i18n>

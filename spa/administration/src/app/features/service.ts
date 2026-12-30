@@ -60,7 +60,7 @@ import { WaitingBadge } from './waiting';
                     @for (resource of group.items; track resource.id) {
                       <li>
                         <a
-                          class="nav-link provider-text flex w-full gap-2 max-lg:h-10"
+                          class="nav-link provider-text flex h-auto min-h-8 w-full gap-2 py-1.5 whitespace-normal max-lg:min-h-10"
                           [routerLink]="['/services', current.id, resource.id]"
                           routerLinkActive="nav-link-active"
                           ariaCurrentWhenActive="page"
