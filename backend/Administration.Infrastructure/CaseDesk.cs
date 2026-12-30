@@ -479,8 +479,14 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
         if (action.StartsWith("confirm/", StringComparison.Ordinal) || action.StartsWith("failed/", StringComparison.Ordinal))
             message = action + " — " + message;
         Record(ticket, request.RequestId, hash, viewer.Subject, viewer.Staff, action, audience, message, now);
-        // What a reporter writes belongs to the case that the reviewers have about the item.
-        if (audience != "internal") Notify(viewer.Staff ? ticket : First(ticket, others), viewer.Staff ? "response" : request.Action);
+        if (audience != "internal")
+        {
+            // A follow-up changes the reviewers' combined case too. Each alert needs a
+            // distinct revision there, while the text stays in the sender's own history.
+            var target = viewer.Staff ? ticket : First(ticket, others);
+            if (target != ticket) target.Revision++;
+            Notify(target, viewer.Staff ? "response" : request.Action);
+        }
         if (action.StartsWith("failed/", StringComparison.Ordinal)) Notify(ticket, "urgent");
         if (request.Action == "reply")
             foreach (var other in related)
@@ -557,11 +563,13 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
         ticket.Route([ticket.Kind], now);
         if (urgent) ticket.UrgentReport(now);
         Record(ticket, input.RequestId, fingerprint, input.Reporter, false, "report", "applicant", details, now);
-        // For the reviewers a further report is part of the first one's case. It tells them something new only when it is the urgent one.
+        // Every new reporter changes who will receive a reply to the combined case.
+        // Invalidate an open review even when no additional alert is needed.
         var others = await Others(ticket, ct);
         var first = First(ticket, others);
         var news = first == ticket || urgent && first.Priority != "urgent";
         if (news) Hurry(ticket, others, now);
+        else first.Revision++;
         db.Cases.Add(ticket);
         Keep(ticket, input.RequestId, input.Copy);
         if (ticket.Kind == "report" && input.Kind is not ("profile" or "agent") &&
@@ -571,7 +579,7 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
             !await ItemHistory(ticket).AnyAsync(d => d.Version == input.Version, ct) &&
             !await ItemHistory(ticket).Select(d => d.Hidden).FirstOrDefaultAsync(ct))
         {
-            first.Priority = "urgent";
+            first.UrgentReport(now);
             await Decide(first, true, true, ct);
             TellOwner(first, "hide", "Several people reported your item. We asked the product to hide it pending review.", now);
             news = true;

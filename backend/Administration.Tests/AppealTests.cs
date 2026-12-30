@@ -189,6 +189,53 @@ public sealed class AppealTests
     }
 
     [Fact]
+    public async Task Follow_ups_on_a_later_report_each_reach_reviewers_without_copying_the_message_to_the_first_reporter()
+    {
+        var queue = "follow-" + Guid.NewGuid().ToString("N");
+        await using var app = new ConsoleFactory { UseCases = true, Queue = queue };
+        await using var site = new ConsoleFactory { UseCases = true, Queue = queue, Public = true, Beside = app };
+        using var machine = app.Connect(null);
+        using var reviewer = app.Connect("reviewer");
+        machine.DefaultRequestHeaders.Add("X-Instance-Key", app.MachineKey);
+        async Task<Guid> Report(string reporter)
+        {
+            var result = await machine.PostAsJsonAsync($"/internal/support/v1/{queue}/reports",
+                new ProductNotice(Guid.NewGuid(), reporter, "spam", "Report", "notice", "42", "v1", "author", true, null));
+            result.EnsureSuccessStatusCode();
+            return (await result.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        }
+        var first = await Report(queue + "-one");
+        var before = (await reviewer.GetFromJsonAsync<CaseView>($"/api/cases/{first}"))!;
+        var second = await Report(queue + "-two");
+        var actions = $"/api/cases/{first}/actions";
+        var stale = new CaseAction(Guid.NewGuid(), before.Revision, "reply", "For the original reporter only");
+        Assert.Equal(HttpStatusCode.Conflict, (await reviewer.PostAsJsonAsync(actions, stale)).StatusCode);
+        using var applicant = site.Connect(queue + "-two", "support-api", "support");
+        var original = (await reviewer.GetFromJsonAsync<CaseView>($"/api/cases/{first}"))!;
+        var path = $"/api/support/cases/{second}";
+        var own = (await applicant.GetFromJsonAsync<CaseView>(path))!;
+        Assert.Single(own.Messages);
+        foreach (var text in new[] { "More context", "One correction" })
+        {
+            var reply = new CaseAction(Guid.NewGuid(), own.Revision, "reply", text);
+            var response = await applicant.PostAsJsonAsync(path + "/messages", reply);
+            response.EnsureSuccessStatusCode();
+            own = (await response.Content.ReadFromJsonAsync<CaseView>())!;
+            (await applicant.PostAsJsonAsync(path + "/messages", reply)).EnsureSuccessStatusCode();
+        }
+        var latest = (await reviewer.GetFromJsonAsync<CaseView>($"/api/cases/{first}"))!;
+        Assert.Equal(original.Revision + 2, latest.Revision);
+        Assert.Equal(["More context", "One correction"], latest.Messages.TakeLast(2).Select(m => m.Message));
+        using var other = site.Connect(queue + "-one", "support-api", "support");
+        Assert.Single((await other.GetFromJsonAsync<CaseView>($"/api/support/cases/{first}"))!.Messages);
+        var answer = new CaseAction(Guid.NewGuid(), latest.Revision, "reply", "Thank you both");
+        (await reviewer.PostAsJsonAsync(actions, answer)).EnsureSuccessStatusCode();
+        Assert.Equal("Thank you both", (await applicant.GetFromJsonAsync<CaseView>(path))!.Messages.Last().Message);
+        await using var db = app.Database();
+        Assert.Equal(2, await db.Notices.CountAsync(n => n.CaseId == first && n.Topic == "reply"));
+    }
+
+    [Fact]
     public async Task An_author_hears_what_was_requested_without_any_claim_about_serving()
     {
         var queue = "author-" + Guid.NewGuid().ToString("N");
@@ -216,6 +263,7 @@ public sealed class AppealTests
         // For the reviewer it is one case, with what each of them wrote.
         var item = Assert.Single((await reviewer.GetFromJsonAsync<CasePage>($"/api/cases?instance={queue}&status=attention"))!.Items);
         Assert.Equal((cases[0], "urgent"), (item.Id, item.Priority));
+        Assert.True(item.DueAt <= DateTime.UtcNow.AddMinutes(15));
         item = (await reviewer.GetFromJsonAsync<CaseView>($"/api/cases/{item.Id}"))!;
         Assert.Equal(3, item.Reports);
         Assert.Equal(3, item.Messages.Count(m => m.Author == "applicant" && m.Message.Contains("My private reason")));
