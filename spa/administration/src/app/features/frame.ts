@@ -91,8 +91,8 @@ export class Frame {
     void this.auth.login(this.router.url);
   }
 
-  // Back and forward can bring back a whole frozen page, its access token included.
+  // Back and forward can bring back a whole frozen page, also after signing out.
   protected resumed(event: PageTransitionEvent): void {
-    if (event.persisted) this.session.expire();
+    if (event.persisted) void this.session.returned();
   }
 }

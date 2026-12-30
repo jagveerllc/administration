@@ -45,7 +45,7 @@ export class Frame {
   protected resumed(event: PageTransitionEvent): void {
     if (!event.persisted) return;
     this.requests.opened.set(null);
-    this.session.expire();
+    void this.session.returned();
     void this.router.navigateByUrl('/');
   }
 }

@@ -1,4 +1,4 @@
-import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { HttpClient } from '@angular/common/http';
 import { Injectable, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import {
@@ -106,23 +106,20 @@ export class Cases {
     return !!item.assignee && item.assignee === this.session.user()?.sub;
   }
 
-  private async request<T>(
+  private request<T>(
     suffix: string,
     params: Record<string, string> = {},
     body?: CaseChange
   ): Promise<T> {
-    try {
-      return await firstValueFrom(
+    return this.session.request((headers) =>
+      firstValueFrom(
         this.http.request<T>(body ? 'POST' : 'GET', '/api/cases' + suffix, {
           ...privateRequest,
           params,
           body,
-          headers: this.session.authorization(),
+          headers,
         })
-      );
-    } catch (error) {
-      if (error instanceof HttpErrorResponse && error.status === 401) this.session.expire();
-      throw error;
-    }
+      )
+    );
   }
 }

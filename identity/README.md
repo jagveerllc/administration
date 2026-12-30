@@ -73,7 +73,7 @@ immutable `sub`. Enable the client and test in an isolated installation.
 The offline tests check the client file only. Confirm that a fresh sign-in requires both
 factors even after an existing realm login. Canceling OTP must leave the console inaccessible.
 An unassigned user must receive no instance data. With a test write grant, confirm that a
-change after 15 minutes requires a new interactive sign-in and a new review. A refresh
+change after `RecentSignInMinutes` (15) requires a new interactive sign-in and a new review. A refresh
 must preserve the original authentication time. Disable the client if any check fails.
 
 ## Optional Support sign-in

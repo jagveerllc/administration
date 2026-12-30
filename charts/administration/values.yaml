@@ -56,6 +56,7 @@ config:
   # The Administration section, e.g.
   #   authority: https://login.example.com/realms/example
   #   sourceUrl: https://source.example.com/administration
+  #   recentSignInMinutes: 60     # how long after signing in an operator can change something, 15 by default
   #   allowPrivateHttp: true      # for providers of the same cluster, at http://
   #   providers:
   #     - id: north

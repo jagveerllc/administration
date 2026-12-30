@@ -23,8 +23,16 @@ export function fakeSession(name: string | null) {
     init: vi.fn(() => Promise.resolve()),
     login: vi.fn(() => Promise.resolve()),
     logout: vi.fn(() => Promise.resolve()),
+    returned: vi.fn(() => Promise.resolve()),
     expire: vi.fn(() => user.set(null)),
-    authorization: () => ({ Authorization: 'Bearer spec-token' }),
+    request: async <T>(send: (headers: { Authorization: string }) => Promise<T>): Promise<T> => {
+      try {
+        return await send({ Authorization: 'Bearer spec-token' });
+      } catch (error) {
+        if ((error as { status?: number }).status === 401) session.expire();
+        throw error;
+      }
+    },
     getAccessToken: () => Promise.resolve('spec-token'),
     refreshToken: () => Promise.resolve(false),
     tokenReplaced: () => Promise.resolve(false),

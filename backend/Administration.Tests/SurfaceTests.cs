@@ -138,4 +138,19 @@ public sealed class SurfaceTests
         // People's browsers go to the issuer: that one stays HTTPS.
         Assert.Throws<InvalidOperationException>(() => At("http://login.example.test", true).Validate(false));
     }
+
+    [Theory]
+    [InlineData(4)]
+    [InlineData(1441)]
+    public void A_sign_in_counts_as_recent_for_a_day_at_most(int minutes)
+    {
+        static Registration Lasting(int minutes) => new()
+        {
+            Authority = "https://login.example.test", SourceUrl = "https://source.example.test", RecentSignInMinutes = minutes
+        };
+        Lasting(720).Validate(false);
+        Assert.Throws<InvalidOperationException>(() => Lasting(minutes).Validate(false));
+        // Nobody changes anything on the public surface as an operator.
+        Assert.Equal(15, Lasting(720).ForMembers().RecentSignInMinutes);
+    }
 }

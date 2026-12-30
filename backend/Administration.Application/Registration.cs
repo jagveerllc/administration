@@ -12,7 +12,15 @@ public sealed class Registration
     public string? SupportUrl { get; init; }
     // For services in one cluster, whose network policy admits only each other. Never for a browser's or the issuer's address.
     public bool AllowPrivateHttp { get; init; }
+    // How long after signing in an operator may change something. Then the password and the code are asked for once more.
+    public int RecentSignInMinutes { get; init; } = 15;
     public Provider[] Providers { get; init; } = [];
+
+    public void RequireRecent(DateTimeOffset? signedIn, DateTimeOffset now)
+    {
+        if (signedIn is not { } at || at > now.AddSeconds(15) || now - at > TimeSpan.FromMinutes(RecentSignInMinutes))
+            throw new Rejection(403, "recent-sign-in-required", "Sign in again before making this change.");
+    }
 
     // A service that this one calls: its origin alone, over HTTPS unless the installation allows its own network.
     public bool Private(string? origin) => Uri.TryCreate(origin, UriKind.Absolute, out var uri) && uri.UserInfo.Length == 0 &&
@@ -39,6 +47,7 @@ public sealed class Registration
         Check(Protocol.Id(ClientId) && Protocol.Id(Audience) && ClientId != Audience, "ClientId / Audience");
         Check(Protocol.Text(RequiredAcr, 64) && RequiredAcr is not ("0" or "1"), "RequiredAcr");
         Check(Trusted(SourceUrl), "SourceUrl");
+        Check(RecentSignInMinutes is >= 5 and <= 1440, "RecentSignInMinutes (5 to 1440)");
         Check(SupportUrl == null || Trusted(SupportUrl), "SupportUrl");
         var ids = new HashSet<string>();
         var keys = new HashSet<string>();

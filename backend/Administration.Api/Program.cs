@@ -277,11 +277,6 @@ if (!support.Public)
 }
 await app.RunAsync();
 
-static Actor Operator(ClaimsPrincipal principal)
-{
-    var authenticated = long.TryParse(principal.FindFirstValue("auth_time"), out var time) &&
-        time is > 0 and <= 253402300799 ? DateTimeOffset.FromUnixTimeSeconds(time) : (DateTimeOffset?)null;
-    return new Actor(principal.FindFirstValue("sub")!, authenticated);
-}
+static Actor Operator(ClaimsPrincipal principal) => new(principal.FindFirstValue("sub")!, principal.AuthenticatedAt());
 
 public partial class Program;

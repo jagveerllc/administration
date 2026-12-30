@@ -17,6 +17,8 @@ installer needs access to your identity provider and the private backends of the
    fails registration with the placeholder key. Use the operator's exact, case-sensitive subject ID.
    A read-only operator needs just the resource's `.read` grant. A write grant also needs `.read`.
    A registration with `"Providers": []` starts with all operator access denied.
+   `RecentSignInMinutes` (15, up to 1440) says how long after signing in an operator can change something. After that a change
+   asks for the password and the code once more.
 4. Configure the provider with its own subject allowlist and the same unique signing key.
    Generate a fresh key for each instance using `openssl rand -base64 32` in your secret provisioning
    process. Store these credentials only in the two backends that use them.
@@ -152,6 +154,9 @@ migration. On failure keep traffic closed and restore the database and the servi
   replica. Configuration is loaded at process startup. Use `docker compose up -d --force-recreate console`
   or `kubectl rollout restart deployment/ops-administration-backend -n operators` after changes, including key rotations.
   Never reuse an instance ID for another service. Removing a registration leaves its audit history intact.
+- Browsers keep an operator's session in local storage: a reload or another tab doesn't sign out, but **Sign out** does in every tab.
+  It ends by itself with the session at your identity provider, whose idle and maximum times apply. Reading needs nothing else, so
+  choose those times, and `RecentSignInMinutes`, for the computers that your operators use.
 - Verify a read-only account, a denied account and a permitted change on a test instance before enabling
   staff access. The [security policy](../SECURITY.md) describes remaining deployment responsibilities.
 

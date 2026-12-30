@@ -36,9 +36,7 @@ internal static class SupportRoutes
         deskApi.MapPost("/{id:guid}/actions", (Guid id, CaseAction input, ClaimsPrincipal principal,
             CaseDesk desk, TimeProvider clock, CancellationToken ct) =>
         {
-            var now = clock.GetUtcNow().ToUnixTimeSeconds();
-            if (!long.TryParse(principal.FindFirstValue("auth_time"), out var at) || at < now - 900 || at > now + 15)
-                throw new Rejection(403, "recent-sign-in-required", "Sign in again before making this change.");
+            registration.RequireRecent(principal.AuthenticatedAt(), clock.GetUtcNow());
             return desk.Act(id, Staff(principal), input, ct);
         });
 
@@ -159,4 +157,12 @@ internal static class SupportRoutes
         }
         return new(null, http.Request.Headers["X-Case-Key"].FirstOrDefault());
     }
+}
+
+internal static class SignedIn
+{
+    // When the identity provider last checked who this is. Renewing a token doesn't change it.
+    public static DateTimeOffset? AuthenticatedAt(this ClaimsPrincipal principal) =>
+        long.TryParse(principal.FindFirstValue("auth_time"), out var time) && time is > 0 and <= 253402300799
+            ? DateTimeOffset.FromUnixTimeSeconds(time) : null;
 }

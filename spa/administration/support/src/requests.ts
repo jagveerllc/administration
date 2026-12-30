@@ -1,4 +1,4 @@
-import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { HttpClient } from '@angular/common/http';
 import { Injectable, effect, inject, signal, untracked } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { type Case, type CaseChange, caseId } from '../../shared/case';
@@ -78,22 +78,16 @@ export class Requests {
   }
 
   private async request<T>(suffix: string, key?: string, body?: Intake | CaseChange): Promise<T> {
-    let headers: Record<string, string> = {};
-    if (key) {
-      if (!/^[0-9a-f]{64}$/.test(key)) throw new Error('Not a key');
-      headers = { 'X-Case-Key': key };
-    } else if (this.session.isAuthenticated()) headers = this.session.authorization();
-    try {
-      return await firstValueFrom(
+    if (key && !/^[0-9a-f]{64}$/.test(key)) throw new Error('Not a key');
+    const send = (headers: Record<string, string>) =>
+      firstValueFrom(
         this.http.request<T>(body ? 'POST' : 'GET', '/api/support/cases' + suffix, {
           ...privateRequest,
           headers,
           body,
         })
       );
-    } catch (error) {
-      if (error instanceof HttpErrorResponse && error.status === 401 && !key) this.session.expire();
-      throw error;
-    }
+    if (!key && this.session.isAuthenticated()) return this.session.request(send);
+    return send(key ? { 'X-Case-Key': key } : {});
   }
 }

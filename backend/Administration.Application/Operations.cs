@@ -77,10 +77,7 @@ public sealed class Operations(Registration registry, IProviderClient client, IJ
         var review = request.Change;
         if (review.ManifestSha256 != provider.ManifestSha256.ToLowerInvariant())
             throw new Rejection(409, "stale-manifest", "The service changed. Review its current actions before trying again.");
-        var now = clock.GetUtcNow();
-        if (request.Actor.AuthenticatedAt is not { } signedIn || signedIn > now.AddSeconds(15) ||
-            now - signedIn > TimeSpan.FromMinutes(15))
-            throw new Rejection(403, "recent-sign-in-required", "Sign in again before making this change.");
+        registry.RequireRecent(request.Actor.AuthenticatedAt, clock.GetUtcNow());
         var resource = await RequireResource(provider, grant, request.Resource, ct);
         var operation = resource.Actions.SingleOrDefault(a => a.Id == request.Action) ?? throw Rejection.Unavailable();
         var change = new Change(review.ItemId, review.Revision, review.Reason, review.RequestId, review.Values);

@@ -2,6 +2,12 @@
 
 ## 0.4.1 (2026-12-30)
 
+- **Reloading a page no longer signs out**, in the console and in Support. The browser keeps the session, as in the other apps: another tab, the back
+  button and a computer that slept find it too. Signing out does it in every tab, and the identity provider's limits still end it. Each sign-in to the
+  console asks for the password and the code, as before.
+- A connection that fails for a moment no longer ends the session.
+- `Administration.RecentSignInMinutes` says how long after signing in an operator can change something before the console asks for the password and the
+  code again. It was always 15 minutes, which is still the default.
 - **The numbers in the menus go when the work is done**: after a change every number of the service is counted again, and once more a few seconds later. Opening
   a list also corrects its number.
 

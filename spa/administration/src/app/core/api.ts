@@ -1,4 +1,4 @@
-import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { Session, privateRequest } from '../../../shared/session';
@@ -231,25 +231,22 @@ export class OperatorApi {
 
   // The bearer token can only reach these same-origin, non-redirecting endpoints.
   // Item IDs, revisions and search terms never become path components.
-  private async request<T>(
+  private request<T>(
     segments: string[],
     params: Record<string, string> = {},
     body?: Command
   ): Promise<T> {
     check(segments.every(identifier));
     const url = ['/api/instances', ...segments].join('/');
-    try {
-      return await firstValueFrom(
+    return this.session.request((headers) =>
+      firstValueFrom(
         this.http.request<T>(body ? 'POST' : 'GET', url, {
           ...privateRequest,
           params,
           body,
-          headers: this.session.authorization(),
+          headers,
         })
-      );
-    } catch (failure) {
-      if (failure instanceof HttpErrorResponse && failure.status === 401) this.session.expire();
-      throw failure;
-    }
+      )
+    );
   }
 }

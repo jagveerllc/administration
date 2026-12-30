@@ -126,6 +126,11 @@ public sealed class ConsoleTests
         Assert.Equal(HttpStatusCode.Forbidden, (await app.Connect(age: null).PostAsJsonAsync(Pin, change)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await app.Connect(age: -120).PostAsJsonAsync(Pin, change)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await app.Connect(age: 901).PostAsJsonAsync(Pin, change)).StatusCode);
+        await using (var longer = new ConsoleFactory { Settings = new() { ["Administration:RecentSignInMinutes"] = "720" } })
+        {
+            Assert.Equal(HttpStatusCode.OK, (await longer.Connect(age: 43100).PostAsJsonAsync(Pin, NewChange(longer))).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await longer.Connect(age: 43300).PostAsJsonAsync(Pin, NewChange(longer))).StatusCode);
+        }
         var client = app.Connect();
         Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync(Pin, change with { Reason = " " })).StatusCode);
         Assert.Equal(0, app.Provider.Posts);
