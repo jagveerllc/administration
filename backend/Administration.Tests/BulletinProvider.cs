@@ -29,7 +29,7 @@ internal sealed class BulletinProvider : HttpMessageHandler
         new Manifest(1, id, [new Resource("bulletins", "Bulletins", "Public notices",
             [new Column("heading", "Heading")],
             [new Operation("pin", Altered && id == "north" ? "Replace" : "Pin", "Show first", true, Kind: "approve")],
-            "Community", [new ResourceView("current", "Current"), new ResourceView("past", "Past")])]),
+            "Community", [new ResourceView("current", "Current", Queue: true), new ResourceView("past", "Past")])]),
         JsonSerializerOptions.Web);
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)

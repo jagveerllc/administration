@@ -21,7 +21,8 @@ dotnet backend/Administration.Api/bin/Debug/net10.0/Administration.Api.dll inspe
 The digest covers the exact bytes, including whitespace and trailing newlines. The command contacts
 no external service and makes no approval decision. Pin the digest and the permanent instance ID
 together in the backend registration. Give operators only the necessary subset of permissions.
-The API repeats discovery before listing and executing. An unexpected digest disables that instance.
+The API repeats discovery before listing and executing. An unexpected digest disables that instance: the console says that the
+service is being updated and asks again every 30 seconds. Register a new digest together with the service's new version to keep that short.
 A changed approval requires refreshing the browser's review. Remove a grant or instance by updating
 the registration, rolling all replicas and checking that the old operator can no longer act.
 
@@ -34,10 +35,16 @@ has their exact rules.
 * `group` of a resource is the heading that it stands under in the menu.
 * `views` of a resource are its tabs, such as what waits for a decision and what was decided. The console sends the ID of the open tab
   as `view`. Administration refuses one that the approved manifest doesn't name.
+* `queue: true` of a view says that its records wait for an operator. The console counts those with an action, and shows the number on
+  the overview, in both menus and on the tab. It asks for the view's first page each time, so keep that quick.
 * `kind` of an action puts it where people expect it: `create` above the list, `approve` and `reject` side by side at the end of a
   record, and `remove` apart from all others, in red. An action without a kind is an ordinary change.
+* `type: "link"` of a column opens its value in a new tab, from the record. Give it only `https` addresses that your service makes
+  itself, never one that a person wrote. Anything else stays text.
 
-The first column names a record: it is the heading of the record's window and the first thing in its row.
+The first column names a record: it is the heading of the record's window and the first thing in its row. An `approve` without `fields`
+whose `requiresReason` is false is sent with one click from the record. So give the record everything that the decision needs, each
+fact in a column of its own.
 
 ## Implement the endpoints
 

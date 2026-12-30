@@ -35,6 +35,44 @@
   </section>
 }
 
+@if (services.waiting().length) {
+  <section class="section" aria-labelledby="waiting">
+    <div class="section-header">
+      <h2 class="section-title" id="waiting" i18n>Waiting for your decision</h2>
+    </div>
+    @if (queues().length) {
+      <ul class="card-flush divide-y divide-line">
+        @for (queue of queues(); track queue.service + '/' + queue.resource + '/' + queue.view) {
+          <li>
+            <a
+              class="flex items-center gap-4 px-5 py-3.5 text-sm transition-colors hover:bg-surface-2"
+              [routerLink]="['/services', queue.service, queue.resource]"
+              [queryParams]="{ view: queue.view }"
+            >
+              <span class="min-w-0 flex-1">
+                <bdi class="provider-text block font-medium text-fg">{{ queue.title }}</bdi>
+                <bdi class="block truncate text-fg-3">{{ queue.detail }}</bdi>
+              </span>
+              <app-waiting
+                [service]="queue.service"
+                [resource]="queue.resource"
+                [view]="queue.view"
+              />
+            </a>
+          </li>
+        }
+      </ul>
+    } @else if (counting()) {
+      <p class="card flex items-center gap-3 text-sm text-fg-2" role="status">
+        <span class="spinner spinner-sm" aria-hidden="true"></span>
+        <ng-container i18n>Asking the services…</ng-container>
+      </p>
+    } @else {
+      <p class="card text-sm text-fg-2" i18n>Nothing in the services is waiting for you.</p>
+    }
+  </section>
+}
+
 <section class="section" aria-labelledby="services">
   <div class="section-header">
     <h2 class="section-title" id="services" i18n>Services</h2>
@@ -76,16 +114,21 @@
                   @for (resource of group.items; track resource.id) {
                     <li>
                       <a
-                        class="nav-link provider-text flex w-full"
+                        class="nav-link provider-text flex w-full gap-2"
                         [routerLink]="['/services', service.id, resource.id]"
                         dir="auto"
-                        >{{ resource.label }}</a
-                      >
+                        ><span class="min-w-0 flex-1">{{ resource.label }}</span
+                        ><app-waiting [service]="service.id" [resource]="resource.id"
+                      /></a>
                     </li>
                   }
                 </ul>
               </div>
             }
+          } @else if (service.updating) {
+            <p class="mt-3 text-sm text-fg-2" role="status" i18n>
+              This service is being updated. Its pages come back here by themselves.
+            </p>
           } @else if (service.issue) {
             <app-load-error
               class="mt-3"

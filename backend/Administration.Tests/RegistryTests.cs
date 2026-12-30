@@ -87,6 +87,7 @@ public sealed class RegistryTests
         foreach (var bad in new[] { resource with { Id = "../../api" }, resource with { Columns = [new("constructor", "Name")] },
                      resource with { Actions = [new("read", "Read", "", false)] },
                      resource with { Columns = [new("name", "Name"), new("name", "Other")] },
+                     resource with { Columns = [new("name", "Name"), new("page", "Page", "html")] },
                      resource with { Group = " " },
                      resource with { Actions = [new("pin", "Pin", "", true, Kind: "purge")] },
                      resource with { Views = [] }, resource with { Views = [new("one", "One")] },
@@ -94,7 +95,8 @@ public sealed class RegistryTests
                      resource with { Views = [new("one", "One"), new("../two", "Two")] },
                      resource with { Views = [.. Enumerable.Range(1, 7).Select(i => new ResourceView("v" + i, "View"))] } })
             Assert.Throws<Rejection>(() => new Manifest(1, "north", [bad]).Validate("north"));
-        foreach (var good in new[] { resource, resource with { Group = "Editorial", Views = [new("one", "One"), new("two", "Two")] },
+        foreach (var good in new[] { resource, resource with { Group = "Editorial", Views = [new("one", "One", Queue: true), new("two", "Two")] },
+                     resource with { Columns = [new("name", "Name"), new("page", "Page", "link")] },
                      resource with { Actions = [new("add", "Add", "", true, Kind: "create"), new("drop", "Drop", "", true, Kind: "remove")] } })
             new Manifest(1, "north", [good]).Validate("north");
         Assert.Throws<Rejection>(() => new Manifest(2, "north", [resource]).Validate("north"));

@@ -11,11 +11,12 @@ import {
 import { LoadErrorComponent } from '@jagveerllc/platform/ui';
 import { filter } from 'rxjs';
 import { Services, grouped } from '../core/services';
+import { WaitingBadge } from './waiting';
 
 /** One service: what it offers on the left, the open part beside it. The settings of every app are laid out like this. */
 @Component({
   selector: 'app-service',
-  imports: [LoadErrorComponent, RouterLink, RouterLinkActive, RouterOutlet],
+  imports: [LoadErrorComponent, RouterLink, RouterLinkActive, RouterOutlet, WaitingBadge],
   template: `
     <div class="page gap-10 lg:grid lg:grid-cols-[13rem_minmax(0,1fr)]">
       @if (service(); as current) {
@@ -59,13 +60,14 @@ import { Services, grouped } from '../core/services';
                     @for (resource of group.items; track resource.id) {
                       <li>
                         <a
-                          class="nav-link provider-text flex w-full max-lg:h-10"
+                          class="nav-link provider-text flex w-full gap-2 max-lg:h-10"
                           [routerLink]="['/services', current.id, resource.id]"
                           routerLinkActive="nav-link-active"
                           ariaCurrentWhenActive="page"
                           dir="auto"
-                          >{{ resource.label }}</a
-                        >
+                          ><span class="min-w-0 flex-1">{{ resource.label }}</span
+                          ><app-waiting [service]="current.id" [resource]="resource.id"
+                        /></a>
                       </li>
                     }
                   </ul>
@@ -77,7 +79,24 @@ import { Services, grouped } from '../core/services';
         } @else {
           <div class="lg:col-span-2">
             <h1 class="page-title provider-text mb-6" dir="auto">{{ current.name }}</h1>
-            @if (current.issue) {
+            @if (current.updating) {
+              <div class="notice notice-info max-w-prose" role="status">
+                <span class="spinner spinner-sm mt-0.5" aria-hidden="true"></span>
+                <div class="min-w-0">
+                  <p class="font-medium text-fg" i18n>This service is being updated</p>
+                  <p class="mt-1">{{ current.issue }}</p>
+                  <p class="mt-1" i18n>This page checks again every 30 seconds.</p>
+                  <button
+                    type="button"
+                    class="btn btn-secondary btn-sm mt-3"
+                    (click)="services.connect(current.id)"
+                    i18n
+                  >
+                    Check now
+                  </button>
+                </div>
+              </div>
+            } @else if (current.issue) {
               <app-load-error
                 message="Could not reach this service."
                 i18n-message

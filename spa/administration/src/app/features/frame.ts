@@ -22,7 +22,12 @@ class SignedIn {
   protected readonly nav = computed<NavItem[]>(() => [
     { label: $localize`Overview`, link: '/', key: 'overview', exact: true },
     ...(this.settings.casesEnabled ? [{ label: $localize`Cases`, link: '/cases' }] : []),
-    ...this.services.list().map(({ id, name }) => ({ label: name, link: ['/services', id] })),
+    ...this.services.list().map(({ id, name }) => ({
+      label: name,
+      link: ['/services', id],
+      badge: parseInt(this.services.number(id)) || 0,
+      badgeLabel: $localize`waiting for you`,
+    })),
   ]);
 }
 

@@ -7,12 +7,14 @@ namespace Administration.Domain;
 // This protocol intentionally contains no product names, routes, templates or executable conditions.
 public sealed record InstanceSummary(string Id, string Name);
 public sealed record Manifest(int Version, string InstanceId, Resource[] Resources);
-// Group, Views and an operation's Kind say how the console arranges what it shows. They grant nothing.
+// Group, Views, a column's Type and an operation's Kind say how the console arranges what it shows. They grant nothing.
 public sealed record Resource(string Id, string Label, string Description, Column[] Columns, Operation[] Actions,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Group = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ResourceView[]? Views = null);
-public sealed record ResourceView(string Id, string Label);
-public sealed record Column(string Key, string Label);
+public sealed record ResourceView(string Id, string Label,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Queue = false);
+public sealed record Column(string Key, string Label,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Type = null);
 public sealed record FieldSpec(string Key, string Label, string Type, bool Required, int MaxLength);
 public sealed record Operation(string Id, string Label, string Description, bool RequiresReason,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FieldSpec[]? Fields = null,
@@ -86,7 +88,8 @@ public static partial class Protocol
                 r.Group != null && !Text(r.Group, 100) ||
                 r.Views != null && (r.Views.Length < 2 || !ValidSet(r.Views, 6, v => v.Id) || r.Views.Any(v => !Id(v.Id) || !Text(v.Label, 100))) ||
                 !ValidSet(r.Columns, 12, c => c.Key) ||
-                r.Columns.Any(c => c.Key == null || !Field().IsMatch(c.Key) || c.Key is "prototype" or "constructor" || !Text(c.Label, 100)) ||
+                r.Columns.Any(c => c.Key == null || !Field().IsMatch(c.Key) || c.Key is "prototype" or "constructor" || !Text(c.Label, 100) ||
+                    c.Type is not (null or "link")) ||
                 !ValidSet(r.Actions, 16, a => a.Id) ||
                 r.Actions.Any(a => !Id(a.Id) || a.Id == "read" || !ValidFields(a.Fields) ||
                     a.Kind is not (null or "create" or "approve" or "reject" or "remove") || !Text(a.Label, 100) || !Text(a.Description, 500, true)))

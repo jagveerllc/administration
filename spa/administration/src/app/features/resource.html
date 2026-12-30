@@ -27,23 +27,29 @@
       @for (tab of views; track tab.id) {
         <button
           class="tab provider-text"
-          [appTab]="view() === tab.id"
-          [class.tab-active]="view() === tab.id"
+          [appTab]="openView() === tab.id"
+          [class.tab-active]="openView() === tab.id"
           controls="records"
           [id]="'view-' + tab.id"
           (click)="show(tab.id)"
           dir="auto"
         >
           {{ tab.label }}
+          @if (tab.queue) {
+            <app-waiting [service]="instance()" [resource]="resource.id" [view]="tab.id" />
+          }
         </button>
       }
     </div>
   }
 
   <div
+    #panel
     id="records"
+    class="focus:outline-none"
+    tabindex="-1"
     [attr.role]="resource.views ? 'tabpanel' : null"
-    [attr.aria-labelledby]="resource.views ? 'view-' + view() : null"
+    [attr.aria-labelledby]="resource.views ? 'view-' + openView() : null"
   >
     <div class="mb-4 flex flex-wrap items-center gap-2">
       <form
@@ -126,9 +132,7 @@
                     (click)="selected.set(row)"
                     i18n
                   >
-                    Open<span class="sr-only">
-                      {{ cell(row, resource.columns[0].key) || row.id }}</span
-                    >
+                    Open<span class="sr-only"> {{ nameOf(resource, row) }}</span>
                   </button>
                 </td>
               </tr>
@@ -147,6 +151,8 @@
         @if (query()) {
           <h2 class="empty-title" i18n>Nothing matches “{{ query() }}”</h2>
           <p class="empty-text" i18n>Try other words, or clear the search.</p>
+        } @else if (queue()) {
+          <h2 class="empty-title" i18n>Nothing is waiting for you here</h2>
         } @else {
           <h2 class="empty-title" i18n>Nothing here right now</h2>
         }
@@ -162,7 +168,7 @@
       [row]="selected()"
       [create]="creating()"
       (closed)="close()"
-      (changed)="records.load({ keep: true })"
+      (changed)="refresh()"
       (stale)="refreshService()"
     />
   }

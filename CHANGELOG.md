@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.0 (2026-12-30)
+
+- **What waits for an operator is counted**: the overview lists it for every service, with the names of the first records, and the menus and
+  tabs show the numbers. A click opens the right tab.
+- **An approval takes one click** when the service asks for nothing else. The record says everything that the decision is about, with links to the
+  pages that it concerns. After every change the window closes, a message says what happened, and the list is up to date.
+- **A service that was just updated says so** instead of asking for a review: nothing is wrong with it, and the console opens it again by itself
+  once the installation has registered its new version.
+- **Manifests can say more** ([guide](docs/providers.md#arrange-what-the-console-shows)): `queue` of a view and `type: "link"` of a column. An
+  older Administration refuses such a manifest, so update it before the services.
+
 ## 0.2.0 (2026-12-29)
 
 - **The console and Support look and work like the other apps**: the shared frame, controls, dialogs, colours, and the light and the dark

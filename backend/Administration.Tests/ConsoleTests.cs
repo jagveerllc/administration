@@ -85,7 +85,7 @@ public sealed class ConsoleTests
         var client = app.Connect();
         var resource = Assert.Single((await client.GetFromJsonAsync<ApprovedManifest>("/api/instances/north/manifest"))!.Resources);
         Assert.Equal("Community", resource.Group);
-        Assert.Equal(["current", "past"], resource.Views!.Select(v => v.Id));
+        Assert.Equal([("current", true), ("past", false)], resource.Views!.Select(v => (v.Id, v.Queue)));
         Assert.Equal("approve", Assert.Single(resource.Actions).Kind);
         (await client.GetAsync(North + "?q=a%26b&view=past&cursor=2")).EnsureSuccessStatusCode();
         Assert.Equal("?q=a%26b&view=past&cursor=2", app.Provider.Query);

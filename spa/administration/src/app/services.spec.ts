@@ -1,5 +1,6 @@
 import { TestBed } from '@angular/core/testing';
-import { afterEach, describe, expect, it } from 'vitest';
+import { ToastService } from '@jagveerllc/platform/ui';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TestSite } from '../../shared/testing';
 import { OperatorApi } from './core/api';
 import { manifest, openConsole, row } from './testing';
@@ -10,6 +11,12 @@ const grant = path + '/actions/grant';
 describe('The services in the console', () => {
   let site: TestSite;
   afterEach(() => site.http.verify());
+
+  /** What the messages at the edge of the window say. */
+  const said = () =>
+    TestBed.inject(ToastService)
+      .toasts()
+      .map(({ message }) => message);
 
   async function records(
     options: Parameters<typeof openConsole>[0] = {},
@@ -177,9 +184,130 @@ describe('The services in the console', () => {
     final.flush({ ...receipt, requestId: body.requestId });
     await site.settle();
     await site.answer(path, { items: [], nextCursor: null });
-    expect(site.text).toContain('Telescope reserved.');
-    await site.press('Close', '.dialog-footer');
+    expect(said()).toEqual(['Reflector: Telescope reserved.']);
     expect(site.root.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it('approves from the record when the service asks for nothing else', async () => {
+    const [resource] = manifest.resources;
+    const actions = [
+      { ...resource.actions[0], kind: 'approve', requiresReason: false },
+      { ...resource.actions[1], kind: 'reject', requiresReason: true },
+    ];
+    await records({ first: { ...manifest, resources: [{ ...resource, actions }] } }, [
+      { ...row, actions: ['grant', 'return'] },
+    ]);
+    site.control('Open', 'tbody').focus();
+    await site.press('Open', 'tbody');
+    await site.press('Mark returned', '.dialog-footer');
+    expect(site.root.querySelector('#reason')).not.toBeNull();
+    await site.press('Back');
+    await site.press('Grant loan', '.dialog-footer');
+    expect(site.root.querySelector('#reason')).toBeNull();
+    expect(site.control('Grant loan', '.dialog-footer').disabled).toBe(true);
+    const first = site.http.expectOne(grant);
+    expect(first.request.body).toMatchObject({ itemId: row.id, reason: '' });
+    first.flush(null, { status: 503, statusText: 'Unavailable' });
+    await site.settle();
+    await site.press('Retry request');
+    const again = site.http.expectOne(grant);
+    const { body } = again.request;
+    expect(body).toEqual(first.request.body);
+    again.flush({
+      requestId: body.requestId,
+      status: 'applied',
+      message: 'Done.',
+      revision: 'r-2',
+    });
+    await site.settle();
+    await site.answer(path, { items: [], nextCursor: null });
+    expect(said()).toEqual(['Reflector: Done.']);
+    // The button that opened the record is gone with its row.
+    expect(document.activeElement?.id).toBe('records');
+  });
+
+  it('makes a link of an address only in a column that the service calls one', async () => {
+    const [resource] = manifest.resources;
+    const columns = [
+      ...resource.columns,
+      { key: 'page', label: 'Page', type: 'link' },
+      { key: 'other', label: 'Other', type: 'link' },
+    ];
+    const values = {
+      instrumentName: 'Reflector',
+      note: 'https://example.test/note',
+      page: 'https://example.test/page',
+      other: 'javascript:alert(1)',
+    };
+    await records({ first: { ...manifest, resources: [{ ...resource, columns }] } }, [
+      { ...row, values },
+    ]);
+    expect(site.root.querySelector('thead')?.textContent).not.toContain('Page');
+    await site.press('Open', 'tbody');
+    const links = [...site.root.querySelectorAll<HTMLAnchorElement>('[role="dialog"] dl a')];
+    expect(links.map(({ href, target, rel }) => [href, target, rel])).toEqual([
+      ['https://example.test/page', '_blank', 'noopener noreferrer'],
+    ]);
+    expect(site.text).toContain('javascript:alert(1)');
+  });
+
+  it('says on the overview, in the menus and on the tab what waits for the operator', async () => {
+    const [resource] = manifest.resources;
+    const views = [
+      { id: 'all', label: 'All' },
+      { id: 'asked', label: 'Asked for', queue: true },
+    ];
+    site = await openConsole({
+      path: '/',
+      first: { ...manifest, resources: [{ ...resource, views }] },
+    });
+    const asked = path + '?view=asked';
+    expect(site.text).toContain('Asking the services…');
+    await site.answer(asked, {
+      items: [row, { ...row, id: 'request_2', actions: [] }],
+      nextCursor: 'more',
+    });
+    const waiting = site.control('Telescope loans: Asked for');
+    expect(waiting.textContent).toContain('East Observatory · Reflector, …');
+    expect(waiting.textContent).toContain('(1+ waiting for you)');
+    expect(site.control('East Observatory', 'nav').textContent).toContain('(1 waiting for you)');
+    waiting.click();
+    await site.settle();
+    await site.answer(asked, { items: [row], nextCursor: null });
+    expect(site.control('Asked for').getAttribute('aria-selected')).toBe('true');
+    expect(site.control('Asked for').textContent).toContain('1+');
+    expect(site.control('Telescope loans', '#service-nav').textContent).toContain('1+');
+
+    await site.go('/');
+    await site.answer(asked, { items: [], nextCursor: null });
+    expect(site.text).toContain('Nothing in the services is waiting for you.');
+    await site.go('/services/east/loans?view=asked');
+    await site.answer(asked, { items: [], nextCursor: null });
+    expect(site.text).toContain('Nothing is waiting for you here');
+    await site.go('/');
+    await site.answer(asked, { detail: 'It is asleep.' }, 503);
+    expect(site.control('Telescope loans: Asked for').textContent).toContain('It is asleep.');
+  });
+
+  it('waits for a service that is being updated, and asks it again by itself', async () => {
+    site = await openConsole({ path: '/', first: { version: 9 } });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+    try {
+      await site.press('Try again');
+      const east = '/api/instances/east/manifest';
+      await site.answer(east, { code: 'manifest-changed', detail: 'It has a new version.' }, 503);
+      expect(site.text).toContain('This service is being updated.');
+      await site.go('/services/east/loans');
+      expect(site.text).toContain('It has a new version.');
+      expect(site.text).not.toContain('Could not reach this service.');
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(site.text).toContain('It has a new version.');
+      await site.answer(east, manifest);
+      await site.answer(path, { items: [row], nextCursor: null });
+      expect(site.text).toContain('Reflector');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('asks the service again and starts over when its approved manifest changed', async () => {
@@ -295,6 +423,10 @@ describe('The services in the console', () => {
       { ...manifest, resources: [{ ...resource, id: '../malformed' }] },
       { ...manifest, resources: [{ ...resource, group: ' ' }] },
       { ...manifest, resources: [{ ...resource, views: [{ id: 'only', label: 'One' }] }] },
+      {
+        ...manifest,
+        resources: [{ ...resource, columns: [{ key: 'page', label: 'Page', type: 'html' }] }],
+      },
       {
         ...manifest,
         resources: [{ ...resource, actions: [{ ...resource.actions[0], kind: 'purge' }] }],

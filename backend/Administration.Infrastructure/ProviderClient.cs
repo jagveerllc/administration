@@ -18,7 +18,8 @@ public sealed class ProviderClient(IHttpClientFactory factory, TimeProvider cloc
     {
         var bytes = await Send(provider, subject, "manifest", "manifest", null, ct);
         if (!Digest(bytes).Equals(provider.ManifestSha256, StringComparison.OrdinalIgnoreCase))
-            throw new Rejection(503, "manifest-changed", "This service has changed. An installation operator must review it.");
+            throw new Rejection(503, "manifest-changed", "This service was updated, and this console doesn’t know its new version yet. Nothing is wrong with the service. " +
+                "Its pages open here again as soon as the installation has registered the new version.");
         return Read(bytes, provider.Id);
     }
 

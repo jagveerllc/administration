@@ -30,9 +30,9 @@ export interface Resource {
   description: string;
   /** The heading it stands under in the service's navigation. */
   group?: string | null;
-  /** The tabs its records are sorted into. */
-  views?: { id: string; label: string }[] | null;
-  columns: { key: string; label: string }[];
+  /** The tabs its records are sorted into. A queue holds what waits for an operator. */
+  views?: { id: string; label: string; queue?: boolean }[] | null;
+  columns: { key: string; label: string; type?: 'link' | null }[];
   actions: Action[];
 }
 export interface Manifest {
@@ -120,11 +120,13 @@ function validResource(resource: Resource): boolean {
       (unique(views, (v) => v.id) &&
         views.length > 1 &&
         views.length <= 6 &&
-        views.every((v) => identifier(v.id) && text(v.label)))) &&
+        views.every(
+          (v) => identifier(v.id) && text(v.label) && [undefined, true, false].includes(v.queue)
+        ))) &&
     unique(columns, (c) => c.key) &&
     columns.length > 0 &&
     columns.length <= 12 &&
-    columns.every((c) => key(c.key) && text(c.label)) &&
+    columns.every((c) => key(c.key) && text(c.label) && (c.type == null || c.type === 'link')) &&
     unique(actions, (a) => a.id) &&
     actions.every(
       (a) =>
@@ -145,6 +147,11 @@ function opaque(value: string): boolean {
 
 export function cell(row: Row, key: string): string {
   return Object.hasOwn(row.values, key) ? row.values[key] : '';
+}
+
+/** What a record is called: its first column. */
+export function nameOf(resource: Resource, row: Row): string {
+  return cell(row, resource.columns[0].key) || row.id;
 }
 
 @Injectable({ providedIn: 'root' })

@@ -6,15 +6,7 @@
   (closed)="close()"
 >
   <div class="dialog-body space-y-5">
-    @if (receipt(); as result) {
-      <div class="notice notice-success focus:outline-none" #step tabindex="-1" role="status">
-        <div class="min-w-0">
-          <p class="provider-text font-medium text-fg" dir="auto">{{ action()?.label }}</p>
-          <p class="provider-text mt-1 whitespace-pre-wrap" dir="auto">{{ result.message }}</p>
-        </div>
-      </div>
-      <app-copy-field label="Request ID" i18n-label [text]="result.requestId" />
-    } @else if (action(); as pending) {
+    @if (action(); as pending) {
       <div class="space-y-3 focus:outline-none" #step tabindex="-1">
         @if (row()) {
           <p class="provider-text text-sm font-medium text-fg" dir="auto">{{ name() | shown }}</p>
@@ -127,7 +119,19 @@
           @if (cell(item(), column.key); as value) {
             <div class="provider-text grid gap-1 py-3 first:pt-0 sm:grid-cols-[9rem_minmax(0,1fr)]">
               <dt class="text-fg-3" dir="auto">{{ column.label }}</dt>
-              <dd class="whitespace-pre-wrap text-fg" dir="auto">{{ value | shown }}</dd>
+              <dd class="text-fg" dir="auto">
+                @if (column.type === 'link' && isAddress(value)) {
+                  <a
+                    class="link wrap-anywhere"
+                    [href]="value"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    >{{ value }}<span class="sr-only" i18n> (opens in a new tab)</span></a
+                  >
+                } @else {
+                  <span class="whitespace-pre-wrap">{{ value | shown }}</span>
+                }
+              </dd>
             </div>
           }
         }
@@ -161,9 +165,7 @@
   </div>
 
   <div class="dialog-footer">
-    @if (receipt()) {
-      <button type="button" class="btn btn-primary" (click)="close()" i18n>Close</button>
-    } @else if (failure() === 'sign-in') {
+    @if (failure() === 'sign-in') {
       <button
         type="button"
         class="btn btn-secondary"
@@ -217,14 +219,30 @@
         }
       </button>
     } @else {
-      <button type="button" class="btn btn-secondary mr-auto" (click)="close()" i18n>Close</button>
+      <button
+        type="button"
+        class="btn btn-secondary mr-auto"
+        [disabled]="busy()"
+        (click)="close()"
+        i18n
+      >
+        Close
+      </button>
       @for (option of decisions().reject; track option.id) {
-        <button type="button" class="btn btn-danger-subtle" (click)="choose(option)">
+        <button
+          type="button"
+          class="btn btn-danger-subtle"
+          [disabled]="busy()"
+          (click)="choose(option)"
+        >
           <bdi>{{ option.label }}</bdi>
         </button>
       }
       @for (option of decisions().approve; track option.id) {
-        <button type="button" class="btn btn-primary" (click)="choose(option)">
+        <button type="button" class="btn btn-primary" [disabled]="busy()" (click)="choose(option)">
+          @if (busy()) {
+            <span class="spinner spinner-sm" aria-hidden="true"></span>
+          }
           <bdi>{{ option.label }}</bdi>
         </button>
       }
@@ -239,6 +257,7 @@
         <button
           type="button"
           class="provider-text flex w-full items-center gap-4 px-4 py-3 text-left text-sm transition-colors hover:bg-surface-2"
+          [disabled]="busy()"
           (click)="choose(option)"
         >
           <span class="min-w-0 flex-1">
