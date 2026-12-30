@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.1 (2026-12-30)
+
+- A later reporter's follow-up reaches the reviewers as a message of its own on the item's case, and each reporter still sees only their own words.
+- An answer or a decision that was prepared before another person reported the same item has to be looked at again before it is sent.
+- An item that several reports have hidden for now is due within 15 minutes, like every other urgent case.
+- The shared packages are 0.1.10.
+
 ## 0.5.0 (2026-12-30)
 
 Working on cases is simpler, and one event leaves one record.
