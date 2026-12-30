@@ -67,6 +67,30 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
         ticket.Owner = fact.Author;
     }
 
+    /// <summary>Open reports of items, which one decision about the item answers. A linked notice is a matter of its own.</summary>
+    private static IQueryable<SupportCase> Reports(IQueryable<SupportCase> cases) => cases.Where(c =>
+        c.Kind == "report" && c.ItemId != null && c.Status == "open" && !c.History.Any(e => e.Action == "link-item"));
+
+    /// <summary>
+    /// Reports of what somebody reported before, in the same version. For reviewers they are part of the first one's case: one item, one
+    /// decision. Each reporter follows a case of their own in Support.
+    /// </summary>
+    public static IQueryable<SupportCase> Further(OperationsDb db)
+    {
+        var open = Reports(db.Cases);
+        return db.Cases.Where(c => c.History.Any(e => e.Action == "linked-decision") ||
+            open.Any(o => o.Id == c.Id) && open.Any(o => o.Instance == c.Instance && o.ItemKind == c.ItemKind && o.ItemId == c.ItemId &&
+                o.ItemVersion == c.ItemVersion && o.Owner == c.Owner &&
+                (o.ReceivedAt < c.ReceivedAt || o.ReceivedAt == c.ReceivedAt && o.Id.CompareTo(c.Id) < 0)));
+    }
+
+    /// <summary>The other reports that this case's decision answers, or answered.</summary>
+    private async Task<List<SupportCase>> Others(SupportCase c, CancellationToken ct) =>
+        c.Kind != "report" || c.ItemId == null || c.Appealed || c.History.Any(e => e.Action == "link-item") ? [] :
+        await (c.Status == "closed" ? Loaded.Where(o => o.ClosedAt == c.ClosedAt && o.History.Any(e => e.Action == "linked-decision")) : Reports(Loaded))
+            .Where(o => o.Id != c.Id && o.Instance == c.Instance && o.ItemKind == c.ItemKind && o.ItemId == c.ItemId && o.ItemVersion == c.ItemVersion)
+            .OrderBy(o => o.ReceivedAt).ThenBy(o => o.Id).ToListAsync(ct);
+
     private async Task<bool> Independent(Viewer viewer, string team, CancellationToken ct) =>
         settings.SoleReviewer || await ownership.Independent(viewer.Subject!, team["workspace/".Length..], ct);
 
@@ -122,21 +146,28 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
     {
         var view = View(ticket, viewer);
         if (!viewer.Staff) return view;
+        var others = await Others(ticket, ct);
+        var ids = others.Select(c => c.Id).Append(ticket.Id).ToArray();
         return view with
         {
-            HasCopies = await db.Copies.AnyAsync(c => c.CaseId == ticket.Id, ct),
+            Reports = others.Count > 0 ? ids.Length : null,
+            // What each of them wrote. The answers to them say the same as the first one's.
+            Messages = [.. view.Messages.Concat(others.SelectMany(c => c.History).Where(e => !e.Staff)
+                .Select(e => new MessageView("applicant", e.Message, e.At) { Audience = e.Audience })).OrderBy(m => m.At)],
+            HasCopies = await db.Copies.AnyAsync(c => ids.Contains(c.CaseId), ct),
             ItemDecision = Custody(ticket, viewer) && ticket.ItemKind != null && ticket.ItemId != null
                 ? await LatestDecision(ticket, ct) : null
         };
     }
 
-    // Only for reviewers, and each time on the record: what a person reported can be private or hard to look at.
+    // Only for reviewers, and on the record: what a person reported can be private or hard to look at.
     public async Task<CopyView[]> Copies(Guid id, Viewer viewer, CancellationToken ct)
     {
         if (!viewer.Staff) throw Rejection.Unavailable();
         var ticket = await Find(id, viewer, ct);
         await audit.Read(viewer.Subject!, ticket.Instance, $"case/{id:D}/copies", ct);
-        var copies = await db.Copies.AsNoTracking().Where(c => c.CaseId == id).OrderBy(c => c.At).ThenBy(c => c.RequestId).ToArrayAsync(ct);
+        var ids = (await Others(ticket, ct)).Select(c => c.Id).Append(id).ToArray();
+        var copies = await db.Copies.AsNoTracking().Where(c => ids.Contains(c.CaseId)).OrderBy(c => c.At).ThenBy(c => c.RequestId).ToArrayAsync(ct);
         return copies.Select(c => new CopyView(c.At, JsonSerializer.Deserialize<ReportedCopy>(c.Content)!)).ToArray();
     }
 
@@ -157,12 +188,19 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
         var owned = !viewer.Staff && viewer.Subject != null ? await ownership.Owned(viewer.Subject, ct) : [];
         var query = Scoped(viewer, false, owned).AsNoTracking();
         if (!string.IsNullOrEmpty(instance)) query = query.Where(c => c.Instance == instance);
+        if (viewer.Staff)
+        {
+            var further = Further(db);
+            query = query.Where(c => !further.Any(f => f.Id == c.Id));
+        }
+        // A closed case with a task left is still to do, and in the history once that is done.
+        var done = viewer.Staff && status == "closed";
         if (viewer.Staff && status == "attention") query = query.Where(c => c.Status != "closed" || c.DueAt != null);
-        else if (status == "open") query = query.Where(c => c.Status != "closed");
+        else if (done) query = query.Where(c => c.Status == "closed" && c.DueAt == null);
         else if (!string.IsNullOrEmpty(status)) query = query.Where(c => c.Status == status);
         var offset = 0;
         if (cursor != null && (!int.TryParse(cursor, out offset) || offset is < 0 or > 1000000)) throw Rejection.Invalid();
-        var page = await query.OrderBy(c => c.DueAt == null).ThenBy(c => c.DueAt)
+        var page = await (done ? query.OrderByDescending(c => c.ClosedAt) : query.OrderBy(c => c.DueAt == null).ThenBy(c => c.DueAt))
             .ThenByDescending(c => c.ReceivedAt).ThenBy(c => c.Id).Skip(offset).Take(101).ToListAsync(ct);
         var visible = page.Take(100).ToList();
         if (viewer.Staff)
@@ -196,6 +234,19 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
         c.Revision++;
         Record(c, Guid.NewGuid(), Hash(new { c.Id, action, c.Revision }), null, true, action, "owner", message, now);
         Notify(c, "response");
+    }
+
+    private static SupportCase First(SupportCase c, List<SupportCase> others) =>
+        others.Append(c).OrderBy(o => o.ReceivedAt).ThenBy(o => o.Id).First();
+
+    // The case that the reviewers see is as urgent as any report in it.
+    private static SupportCase Hurry(SupportCase c, List<SupportCase> others, DateTime now)
+    {
+        var first = First(c, others);
+        if (first == c) return first;
+        first.Revision++;
+        first.UrgentReport(now);
+        return first;
     }
 
     private void Notify(SupportCase c, string topic) => db.Notices.Add(new WorkNotice
@@ -305,7 +356,6 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
             Instance = c.Instance, Position = ++head.Position, CaseId = c.Id, Kind = c.ItemKind!, ItemId = c.ItemId!,
             Version = c.ItemVersion!, Hidden = hidden, Temporary = temporary, At = Now
         });
-        Notify(c, "visibility");
         return hidden;
     }
 
@@ -321,6 +371,7 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
         var owner = Owner(ticket, viewer);
         var now = Now;
         var linked = ticket.History.Any(e => e.Action == "link-item");
+        var others = await Others(ticket, ct);
         var duty = CaseDuties.Handles(request.Action);
         ProcessorReceipts.Result? proof = null;
         if (request.Action.StartsWith("check/", StringComparison.Ordinal))
@@ -356,6 +407,8 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
                 await CheckItem(ticket, viewer, ticket.ItemKind, ticket.ItemId, false, ct);
             ticket.Act(request, viewer.Subject, viewer.Staff, Custody(ticket, viewer), now, owner, settings.SoleReviewer);
         }
+        // Read before anything is saved, while they are open.
+        var related = viewer.Staff && request.Action is "restrict" or "restore" or "reply" ? others : [];
         // Notify owners about a requested restoration only after all restrictions have cleared.
         List<SupportCase> shown = [];
         var decision = request.Action is "restrict" or "restore" or "uphold" or "overturn" or "lift-restriction";
@@ -370,12 +423,6 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
                     (c.ReceivedAt > ticket.ReceivedAt || c.History.Any(e => e.Action == "link-item" && e.At > ticket.ReceivedAt)), ct))
                 throw SupportCase.Stale();
             var hidden = await Decide(ticket, ticket.Restriction!.Value, false, ct);
-            // A single item decision resolves matching ordinary reports. Keep legal submissions independent.
-            var related = duty || linked || ticket.Clocks.Any(k => k.IsDuty()) || ticket.Kind != "report" || ticket.Appealed ? [] : await Loaded.Where(c => c.Id != ticket.Id && c.Instance == ticket.Instance &&
-                c.ItemKind == ticket.ItemKind && c.ItemId == ticket.ItemId && c.ItemVersion == ticket.ItemVersion &&
-                c.Kind == "report" && c.Status != "closed" && !c.Appealed &&
-                !c.History.Any(e => e.Action == "link-item") &&
-                !c.Clocks.Any(k => k.Category.StartsWith("duty-"))).ToListAsync(ct);
             if (related.Any(sibling => !settings.SoleReviewer && sibling.Applicant == viewer.Subject || sibling.Owner != ticket.Owner))
                 throw new Rejection(403, "case-conflict", "An independent reviewer must resolve related reports.");
             foreach (var sibling in related)
@@ -386,8 +433,9 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
                 sibling.DecidedBy = viewer.Subject;
                 sibling.Revision++;
                 foreach (var deadline in sibling.Clocks) deadline.ClosedAt = now;
+                // The words of a restriction are for the owner. That it stays visible is for everybody who reported it.
                 Record(sibling, Guid.NewGuid(), hash, viewer.Subject, true, "linked-decision", "applicant",
-                    "The reported item was reviewed.", now);
+                    request.Action == "restore" ? request.Message : "The reported item was reviewed.", now);
                 Notify(sibling, "response");
             }
             if (!hidden && request.Action == "restore") shown = related.Append(ticket).Where(c => c.History.Any(e => e.Action == "hide")).ToList();
@@ -395,7 +443,7 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
         var audience = request.Action switch
         {
             _ when duty && !decision || proof != null || request.Action == "verify-erasure" => "internal",
-            "link-item" or "note" or "hold" or "release" or "assign" or "escalate" or "verify" => "internal",
+            "link-item" or "note" or "hold" or "release" or "assign" or "verify" => "internal",
             _ when request.Action.StartsWith("confirm/", StringComparison.Ordinal) ||
                 request.Action.StartsWith("failed/", StringComparison.Ordinal) => "internal",
             "restore" => "applicant",
@@ -431,8 +479,16 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
         if (action.StartsWith("confirm/", StringComparison.Ordinal) || action.StartsWith("failed/", StringComparison.Ordinal))
             message = action + " — " + message;
         Record(ticket, request.RequestId, hash, viewer.Subject, viewer.Staff, action, audience, message, now);
-        if (audience != "internal") Notify(ticket, viewer.Staff ? "response" : request.Action);
-        if (request.Action == "escalate" || action.StartsWith("failed/", StringComparison.Ordinal)) Notify(ticket, "urgent");
+        // What a reporter writes belongs to the case that the reviewers have about the item.
+        if (audience != "internal") Notify(viewer.Staff ? ticket : First(ticket, others), viewer.Staff ? "response" : request.Action);
+        if (action.StartsWith("failed/", StringComparison.Ordinal)) Notify(ticket, "urgent");
+        if (request.Action == "reply")
+            foreach (var other in related)
+            {
+                other.Revision++;
+                Record(other, Guid.NewGuid(), hash, viewer.Subject, true, action, audience, message, now);
+                Notify(other, "response");
+            }
         foreach (var item in shown) TellOwner(item, "show", "After review, we asked the product to restore your item.", now);
         await Save(ct);
         await transaction.CommitAsync(ct);
@@ -479,7 +535,7 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
                     duplicate.UrgentReport(now);
                     Record(duplicate, input.RequestId, fingerprint, input.Reporter, false, "urgent-report", "applicant", details, now);
                     Keep(duplicate, input.RequestId, input.Copy);
-                    Notify(duplicate, "urgent");
+                    Notify(Hurry(duplicate, await Others(duplicate, ct), now), "urgent");
                 }
                 else
                     db.Duplicates.Add(new DuplicateReport { RequestId = input.RequestId, CaseId = duplicate.Id, Fingerprint = fingerprint });
@@ -501,6 +557,11 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
         ticket.Route([ticket.Kind], now);
         if (urgent) ticket.UrgentReport(now);
         Record(ticket, input.RequestId, fingerprint, input.Reporter, false, "report", "applicant", details, now);
+        // For the reviewers a further report is part of the first one's case. It tells them something new only when it is the urgent one.
+        var others = await Others(ticket, ct);
+        var first = First(ticket, others);
+        var news = first == ticket || urgent && first.Priority != "urgent";
+        if (news) Hurry(ticket, others, now);
         db.Cases.Add(ticket);
         Keep(ticket, input.RequestId, input.Copy);
         if (ticket.Kind == "report" && input.Kind is not ("profile" or "agent") &&
@@ -510,11 +571,12 @@ public sealed class CaseDesk(OperationsDb db, SupportSettings settings, TimeProv
             !await ItemHistory(ticket).AnyAsync(d => d.Version == input.Version, ct) &&
             !await ItemHistory(ticket).Select(d => d.Hidden).FirstOrDefaultAsync(ct))
         {
-            ticket.Priority = "urgent";
-            await Decide(ticket, true, true, ct);
-            TellOwner(ticket, "hide", "Several people reported your item. We asked the product to hide it pending review.", now);
+            first.Priority = "urgent";
+            await Decide(first, true, true, ct);
+            TellOwner(first, "hide", "Several people reported your item. We asked the product to hide it pending review.", now);
+            news = true;
         }
-        Notify(ticket, ticket.Priority);
+        if (news) Notify(first, first.Priority);
         await Save(ct);
         await transaction.CommitAsync(ct);
         return ticket.Id;

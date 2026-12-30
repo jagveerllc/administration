@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.5.0 (2026-12-30)
+
+Working on cases is simpler, and one event leaves one record.
+
+- **Several people who report the same item are one case for the reviewers**, with what each of them wrote. One answer reaches all of them and one decision closes
+  all of it. Each reporter still follows a case of their own in Support. Only the first report sends the reviewers a notice, or a later one that makes it urgent.
+- **Cases has two tabs, To do and History**, in place of a list of statuses. A case is open, appealed or closed. New, in review and escalated are gone: whether it
+  is urgent is said beside it.
+- **Send and close** answers a person and ends the case in one step. For a reported item there are two decisions, **Leave it visible**, with the words for the
+  reporters ready, and **Hide the item**. A hold and what else is seldom needed are under **More**. Escalate and Dismiss are gone, except for a privacy request
+  whose sender can't show who they are.
+- **The overview has one list of what is to do**: the cases first, then what waits in each service.
+- The queue health page is gone. The console says above the cases when notices weren't sent or a service didn't take over a decision for 15 minutes.
+- **Reading is recorded once an hour** for each person and page, not at every click.
+- Whatever a reviewer does about a case acknowledges its alert. **Assign to me** is offered only with several reviewers.
+- Only cases about privacy, safety or the law get tasks and deadlines. Where one person reviews everything, **Show it again** needs no proposal first.
+- A decision about an item no longer queues a notice with the topic `visibility`, and the relay in `tools/relay` refuses that topic.
+- The migration `OneOpenStatus` changes the statuses. `GET /api/cases/health` says in `waitingSince` how long a service hasn't taken over a decision.
+
 ## 0.4.1 (2026-12-30)
 
 - **Reloading a page no longer signs out**, in the console and in Support. The browser keeps the session, as in the other apps: another tab, the back

@@ -23,7 +23,7 @@ from pathlib import Path
 from resolver import resolve, address, directory, key as approval_key
 
 ROUTES = {
-    "urgent": "emergency", "deputy": "deputy", "routine": "duty", "visibility": "duty",
+    "urgent": "emergency", "deputy": "deputy", "routine": "duty",
     "specialist": "specialist", "appeal": "specialist", "reply": "duty",
     "response": "response", "processor-review": "privacy", "correct-contact": "privacy",
     "withdraw": "privacy",

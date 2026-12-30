@@ -33,8 +33,8 @@ import { Cases, type Copy, type StaffCase, pastDue } from '../core/cases';
 import { placed } from './case-actions';
 
 /**
- * One case. The conversation, with the answer below it, is on the left. What decides, what handles and what the law asks
- * for are in cards of their own beside it, each with its own buttons.
+ * One case. The conversation, with the answer below it, is on the left. What decides and what the law asks for are in cards
+ * of their own beside it, each with its own buttons. What is seldom needed is folded away.
  */
 @Component({
   selector: 'app-case',
@@ -70,15 +70,13 @@ export class CasePage {
   protected readonly copies = signal<Copy[] | null>(null);
   protected readonly copyIssue = signal('');
   protected readonly copying = signal(false);
-  protected readonly actions = computed(() =>
-    placed(this.item()?.actions ?? [], this.item()?.replyAudience)
-  );
+  protected readonly actions = computed(() => placed(this.item()));
   /** The messages that can be written: to the person, or for the review team. */
   protected readonly messages = computed(() => {
-    const { reply, note } = this.actions();
+    const { reply, close, note } = this.actions();
     return [
-      ...reply.map((action) => ({ action, tab: $localize`Reply` })),
-      ...note.map((action) => ({ action, tab: $localize`Private note` })),
+      ...reply.map((action) => ({ action, closing: close[0] ?? null, tab: $localize`Reply` })),
+      ...note.map((action) => ({ action, closing: null, tab: $localize`Private note` })),
     ];
   });
   private readonly wanted = signal('reply');
@@ -126,7 +124,7 @@ export class CasePage {
     }
   }
 
-  /** Only when asked for: a report can be private or hard to look at, and each look is recorded. */
+  /** Only when asked for: a report can be private or hard to look at, and that it was opened is recorded. */
   protected async showCopies(id: string): Promise<void> {
     if (this.copying()) return;
     const revision = this.revision;

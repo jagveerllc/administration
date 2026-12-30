@@ -263,7 +263,7 @@ describe('The services in the console', () => {
       first: { ...manifest, resources: [{ ...resource, views }] },
     });
     const asked = path + '?view=asked';
-    expect(site.text).toContain('Asking the services…');
+    expect(site.text).toContain('Looking for what waits for you…');
     await site.answer(asked, {
       items: [row, { ...row, id: 'request_2', actions: [] }],
       nextCursor: 'more',
@@ -285,7 +285,7 @@ describe('The services in the console', () => {
 
     await site.go('/');
     await site.answer(asked, { items: [], nextCursor: null });
-    expect(site.text).toContain('Nothing in the services is waiting for you.');
+    expect(site.text).toContain('Nothing is waiting for you.');
     await site.go('/services/east/loans?view=asked');
     await site.answer(asked, { items: [], nextCursor: null });
     expect(site.text).toContain('Nothing is waiting for you here');

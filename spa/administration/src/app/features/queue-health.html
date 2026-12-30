@@ -1,86 +1,23 @@
-<div class="mb-4 flex flex-wrap items-center justify-between gap-3">
-  <p class="text-sm text-fg-2" i18n>
-    All queues you watch over, whatever the cases are filtered by.
-  </p>
-  <button
-    type="button"
-    class="btn btn-ghost"
-    [disabled]="!snapshot() && !issue()"
-    (click)="refresh()"
-    i18n
-  >
-    Refresh
-  </button>
-</div>
 @if (issue()) {
-  <p class="notice notice-danger" role="alert">{{ issue() }}</p>
-} @else if (snapshot(); as health) {
-  <dl class="grid grid-cols-2 gap-4 lg:grid-cols-4">
-    <div class="card">
-      <dt class="stat-label" i18n>Overdue cases</dt>
-      <dd class="stat-value" [class.text-danger-fg]="health.overdue > 0">{{ health.overdue }}</dd>
-    </div>
-    <div class="card">
-      <dt class="stat-label" i18n>Open alerts</dt>
-      <dd class="stat-value" [class.text-warning-fg]="health.unacknowledged > 0">
-        {{ health.unacknowledged }}
-      </dd>
-    </div>
-    <div class="card">
-      <dt class="stat-label" i18n>Notices to send</dt>
-      <dd class="stat-value">{{ health.pending }}</dd>
-      @if (health.oldestPending; as timestamp) {
-        <dd class="hint">
-          <ng-container i18n>
-            Oldest from
-            <time [attr.datetime]="timestamp">{{ timestamp | date: 'medium' }}</time>
-          </ng-container>
-        </dd>
+  <div
+    class="notice notice-danger mb-5 flex flex-wrap items-center justify-between gap-3"
+    role="alert"
+  >
+    <p>{{ issue() }}</p>
+    <button type="button" class="btn btn-secondary btn-sm" (click)="check()" i18n>Try again</button>
+  </div>
+} @else if (problems().length) {
+  <div
+    class="notice notice-warning mb-5 flex flex-wrap items-center justify-between gap-3"
+    role="status"
+  >
+    <ul class="min-w-0 flex-1 space-y-1">
+      @for (problem of problems(); track problem) {
+        <li>{{ problem }}</li>
       }
-    </div>
-    <div class="card">
-      <dt class="stat-label" i18n>Relay for notices</dt>
-      <dd class="stat-value">
-        @if (health.dispatchConfigured) {
-          <ng-container i18n>Set up</ng-container>
-        } @else {
-          <span class="text-warning-fg" i18n>Not set up</span>
-        }
-      </dd>
-    </div>
-  </dl>
-  <section class="section" aria-labelledby="feeds">
-    <div class="section-header">
-      <h2 class="section-title" id="feeds" i18n>Decisions taken over by each service</h2>
-    </div>
-    @if (health.feeds.length) {
-      <ul class="card-flush">
-        @for (feed of health.feeds; track feed.instance) {
-          <li class="list-row flex-wrap justify-between text-sm">
-            <span class="min-w-0 wrap-anywhere">
-              <span class="block font-medium text-fg">{{ cases.serviceName(feed.instance) }}</span>
-              <span class="mono text-xs text-fg-3">{{ feed.epoch }}</span>
-            </span>
-            <span class="flex flex-wrap items-center gap-3 text-fg-2 tabular-nums">
-              <ng-container i18n>{{ feed.acknowledged }} of {{ feed.position }}</ng-container>
-              @if (feed.acknowledged < feed.position) {
-                <span class="badge badge-warning" i18n
-                  >{{ feed.position - feed.acknowledged }} behind</span
-                >
-              } @else {
-                <span class="badge badge-success" i18n>Up to date</span>
-              }
-            </span>
-          </li>
-        }
-      </ul>
-    } @else {
-      <p class="card text-sm text-fg-2" i18n>No service has asked for decisions yet.</p>
-    }
-  </section>
-} @else {
-  <p class="card flex items-center gap-3 text-sm text-fg-2" role="status">
-    <span class="spinner spinner-sm" aria-hidden="true"></span>
-    <ng-container i18n>Loading…</ng-container>
-  </p>
+    </ul>
+    <button type="button" class="btn btn-secondary btn-sm" (click)="check()" i18n>
+      Check again
+    </button>
+  </div>
 }

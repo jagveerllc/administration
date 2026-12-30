@@ -84,10 +84,14 @@ public sealed class OperationRecord
 
 public sealed class Journal(IDbContextFactory<OperationsDb> contexts, TimeProvider clock) : IJournal
 {
+    // Who looked at what, once an hour: a page that is loaded again says nothing new.
     public async Task Read(string subject, string instance, string resource, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ct);
-        db.Reads.Add(new ReadRecord { ReadAt = clock.GetUtcNow(), Subject = subject, Instance = instance, Resource = resource });
+        var now = clock.GetUtcNow();
+        var since = now.AddHours(-1);
+        if (await db.Reads.AnyAsync(r => r.ReadAt > since && r.Subject == subject && r.Instance == instance && r.Resource == resource, ct)) return;
+        db.Reads.Add(new ReadRecord { ReadAt = now, Subject = subject, Instance = instance, Resource = resource });
         await db.SaveChangesAsync(ct);
     }
 

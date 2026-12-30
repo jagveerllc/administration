@@ -13,7 +13,7 @@ import { WaitingBadge } from './waiting';
 const SHOWN = 5;
 const NAMED = 3;
 
-/** What needs attention, and the way to everything an operator can change. */
+/** What is to do, and the way to everything an operator can change. */
 @Component({
   selector: 'app-overview',
   imports: [CaseRow, LoadErrorComponent, RouterLink, WaitingBadge],
@@ -40,8 +40,10 @@ export class Overview {
       .filter(({ rows, issue }) => rows?.length || issue)
       .flatMap((queue) => this.describe(queue))
   );
-  protected readonly counting = computed(() =>
-    this.services.waiting().some(({ rows }) => rows === null)
+  protected readonly asking = computed(
+    () =>
+      (this.casesEnabled && this.attention.loading()) ||
+      this.services.waiting().some(({ rows }) => rows === null)
   );
 
   constructor() {

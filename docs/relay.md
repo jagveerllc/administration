@@ -95,7 +95,7 @@ with the duty reviewer before enabling dispatch. Synchronize both clocks.
 
 | Destination | Topics |
 | --- | --- |
-| duty | routine, reply, visibility |
+| duty | routine, reply |
 | emergency | urgent and every supported overdue clock, including appeal and the seven duty deadlines |
 | deputy | deputy |
 | specialist | specialist, appeal |
@@ -107,8 +107,8 @@ contacts, user identities and thread content stay out of the alert. Restrict eac
 authorized staff for that instance. Route replies and triage to staff cleared to see this
 metadata across the queue. Use separate on-call and deputy participants with active paging
 and coverage for all relevant specialist duties. Test alerts through both channels.
-The case desk enforces access to the actual work. A reviewer acknowledges a page with
-**Assign to me**. Administration schedules a deputy page after five minutes without a claim.
+The case desk enforces access to the actual work. A reviewer acknowledges a page by acting on
+the case, or with **Assign to me**. Administration schedules a deputy page after five minutes without either.
 
 Keep **response** staffed by a restricted team. Replies remain in the portal. Absent an
 approved contact, the relay sends a follow-up task to this mailbox. The responder checks

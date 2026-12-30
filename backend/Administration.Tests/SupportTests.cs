@@ -82,7 +82,7 @@ public sealed class SupportTests
         CaseDuties.Apply(ticket, Change("complete/notice"), "reviewer", now);
         CaseDuties.Apply(ticket, Change("deadline/notice", now.AddDays(4)), "reviewer", now);
         CaseDuties.Apply(ticket, Change("earlier-receipt", now.AddDays(-3)), "reviewer", now);
-        ticket.Act(Change("dismiss"), "reviewer", true, false, now, false);
+        ticket.Act(Change("resolve"), "reviewer", true, false, now, false);
         Assert.Equal(now.AddDays(-1), ticket.DueAt);
         Assert.Contains("earlier-receipt", CaseDuties.Steps(ticket, "reviewer", now));
         CaseDuties.Apply(ticket, Change("complete/removal") with { RemovalOutcome = "not-applicable" }, "reviewer", now);
@@ -108,7 +108,7 @@ public sealed class SupportTests
         var reviewer = app.Connect("reviewer");
         await using (var db = app.Database())
         {
-            foreach (var status in new[] { "new", "review", "appealed", "closed" })
+            foreach (var status in new[] { "open", "appealed", "closed" })
                 db.Cases.Add(new SupportCase { Instance = queue, Kind = "other", Reference = status, Status = status, ReceivedAt = DateTime.UtcNow });
             await db.SaveChangesAsync();
         }
@@ -118,10 +118,10 @@ public sealed class SupportTests
             Assert.Equal(new InstanceSummary(queue, "Bulletins"), Assert.Single(page.Queues!));
             return [.. page.Items.Select(c => c.Status).Order(StringComparer.Ordinal)];
         }
-        Assert.Equal(["appealed", "new", "review"], await List("open"));
-        Assert.Equal(["appealed", "new", "review"], await List("attention"));
+        Assert.Equal(["open"], await List("open"));
+        Assert.Equal(["appealed", "open"], await List("attention"));
         Assert.Equal(["closed"], await List("closed"));
-        Assert.Equal(4, (await List("")).Length);
+        Assert.Equal(3, (await List("")).Length);
 
         await using var members = new ConsoleFactory { UseCases = true, Public = true, Queue = queue, Beside = app };
         Assert.DoesNotContain("queues", await members.Connect("member", "support-api", "support").GetStringAsync(Public));
@@ -255,6 +255,11 @@ public sealed class SupportTests
             CaseId = item.Id, Revision = 1, Instance = queue, Topic = "urgent", CreatedAt = at
         });
         db.Heads.Add(new DecisionHead { Instance = queue, Position = 10, Acknowledged = 8 });
+        db.Decisions.AddRange(new[] { 8, 9, 10 }.Select(position => new ItemDecision
+        {
+            Instance = queue, Position = position, CaseId = item.Id, Kind = "notice", ItemId = "1", Version = "v1", Hidden = true,
+            Temporary = false, At = DateTime.UnixEpoch.AddDays(position)
+        }));
         db.Heads.Add(new DecisionHead { Instance = "out-of-scope-" + Guid.NewGuid().ToString("N") });
         await db.SaveChangesAsync();
         Assert.True((await reviewer.GetFromJsonAsync<CasePage>(Cases))!.CanReadCaseHealth);
@@ -266,7 +271,9 @@ public sealed class SupportTests
         Assert.Equal(1, metrics.GetProperty("pending").GetInt32());
         Assert.Equal(0, metrics.GetProperty("overdue").GetInt32());
         Assert.False(metrics.GetProperty("dispatchConfigured").GetBoolean());
-        Assert.Equal(8, Assert.Single(metrics.GetProperty("feeds").EnumerateArray()).GetProperty("acknowledged").GetInt64());
+        var feed = Assert.Single(metrics.GetProperty("feeds").EnumerateArray());
+        Assert.Equal(8, feed.GetProperty("acknowledged").GetInt64());
+        Assert.Equal(DateTime.UnixEpoch.AddDays(9), feed.GetProperty("waitingSince").GetDateTime());
     }
 
     [Fact]
@@ -376,7 +383,7 @@ public sealed class SupportTests
             db.Cases.Add(new SupportCase
             {
                 Instance = queue, Kind = "report", ReceivedAt = DateTime.UtcNow, Applicant = appeal ? "previous" : null,
-                Appealed = appeal, Status = appeal ? "appealed" : "escalated", Owner = "author",
+                Appealed = appeal, Status = appeal ? "appealed" : "open", Owner = "author",
                 ItemKind = "notice", ItemId = "42", ItemVersion = "v1", Reference = "notice/42"
             });
         await db.SaveChangesAsync();

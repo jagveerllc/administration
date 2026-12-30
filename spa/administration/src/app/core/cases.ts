@@ -17,6 +17,9 @@ export interface StaffCase extends Case {
   representative: boolean;
   priority: string;
   hasCopies?: boolean;
+  /** How many people reported the item, when it is more than one. */
+  reports?: number | null;
+  closedAt?: string | null;
   itemDecision?: {
     hidden: boolean;
     position: number;
@@ -37,9 +40,12 @@ export interface Health {
   dispatchConfigured: boolean;
   pending: number;
   oldestPending: string | null;
-  unacknowledged: number;
-  overdue: number;
-  feeds: { instance: string; epoch: string; position: number; acknowledged: number }[];
+  feeds: {
+    instance: string;
+    position: number;
+    acknowledged: number;
+    waitingSince: string | null;
+  }[];
 }
 
 interface CasePage {
@@ -61,14 +67,14 @@ export class Cases {
   private readonly session = inject(Session);
 
   /** What the list is narrowed to. It stays while a case is open. */
-  readonly status = signal('attention');
+  readonly status = signal<'attention' | 'closed'>('attention');
   readonly queue = signal('');
   readonly queues = signal<Service[]>([]);
   readonly canReadHealth = signal(false);
 
-  async list(status: string, queue = '', cursor?: string): Promise<CasePage> {
+  async list(status: 'attention' | 'closed', queue = '', cursor?: string): Promise<CasePage> {
     const page = await this.request<CasePage>('', {
-      ...(status && { status }),
+      status,
       ...(queue && { instance: queue }),
       ...(cursor && { cursor }),
     });

@@ -29,7 +29,7 @@ top-level section alongside `Administration` in the private registration. Use ac
 ```
 
 Reviewers see ordinary cases. Specialists can also see privacy, safety and legal cases. Custodians
-may hold or release records and check queue health. Both lists must be subsets of reviewers.
+may hold or release records, and the console tells them when notices or decisions don't arrive. Both lists must be subsets of reviewers.
 A reviewer cannot act on a personal case or decide the appeal of their own decision. During an
 appeal the original reviewer has no actions. After the independent decision they may manage a
 hold if they are a custodian and propose restoration if they are a specialist. They still cannot
@@ -98,17 +98,17 @@ cannot be proven on every serving path. Freeze writes, reconcile effective restr
 the matching database before resuming. Never clear a cursor on a serving deployment to skip a gap.
 Three distinct ordinary reports request a temporary hide and require human review. Whoever published it
 finds the case and notices about requested changes in Support. Profiles and agents are exempt from that threshold.
-Independent legal restrictions survive another case's successful appeal. In private case detail a custodian
-can see the latest effective decision for the item across all cases and whether the consumer acknowledged
-its position. Reopen the case to refresh. If the position is unknown, investigate the feed before relying on it.
-Check the public page, player, direct files and previews separately. Acknowledgment only shows feed progress.
+Independent legal restrictions survive another case's successful appeal. **The item now** on a case tells a custodian
+whether the item is hidden or visible after all decisions about it, and says so while the product hasn't taken the last one over.
+Refresh the case to ask again. That a product took a decision over isn't proof that nobody can reach the item. For a removal that has
+to be proven, check the public page, player, direct files and previews separately.
 
 ### What was reported
 
 A product can send a copy with a report: the reported text, its address and up to four pictures, or for a bug the page, the browser,
 its log and a screenshot. It does so when `AdministrationSupport:SendCopies` is on in that product, which it isn't at first. Reviewers
 open the copy with **Show what
-was reported**, and each look is in the journal. It is never part of the conversation that a reporter or an owner reads. Pictures
+was reported**, which the journal records. It is never part of the conversation that a reporter or an owner reads. Pictures
 are PNG, JPEG or WebP, and a copy that breaks the limits is left out while the report still counts. Tell people in your privacy
 policy that reports include a copy and how long you keep it.
 
@@ -121,7 +121,7 @@ the dispatch address. Use it only inside a cluster whose network policies admit 
 
 The private worker checks clocks every 30 seconds. Version 1 internal triage targets are 15 minutes
 for threats and child safety, an hour for intimate imagery, 24 hours for privacy or copyright and
-48 hours for ordinary requests. Multiple categories keep separate clocks. These targets do not
+48 hours for ordinary requests. An urgent case is due at once. Multiple categories keep separate clocks. These targets do not
 determine legal deadlines. Assign an on-call specialist, calculate applicable deadlines separately,
 preserve evidence lawfully and document all required escalation and notice decisions. Verify identity
 and authority outside the case before recording verification. The 30-day appeal window uses UTC.
@@ -178,8 +178,8 @@ Set `Processors` on each private queue to an array of up to 12 stable processor 
 `["mail", "backups"]`. Verification records that list on the case. Changing configuration later
 does not remove existing obligations. Validate the applicant, authority of any agent and scope of
 the request outside Support. For each processor, complete the authorized operation in its source
-system and record a receipt or reasoned exclusion. A failed check escalates the case and leaves
-the step open. The desk blocks resolution and dismissal while a step remains. Confirmations
+system and record a receipt or reasoned exclusion. A failed check makes the case urgent, alerts the reviewers and leaves
+the step open. The case can't be closed while a step remains. Confirmations
 are operator attestations. They cannot themselves issue vendor instructions, remove an account,
 change a backup or override a hold.
 
@@ -188,13 +188,13 @@ a service or moving case material. Keep custody and approval records separate fr
 
 ## Acknowledging urgent work
 
-For an urgent or overdue alert choose **Assign to me** after receiving the alert. With several reviewers, if nobody
-claims or closes it within five minutes the worker queues a `deputy` notice, even if the first
-page was accepted by the relay. An appeal starts its own triage clock. An earlier triage alert
-stays closed, while each unresolved duty still needs acknowledgment. The desk shows the next
-deadline even for a closed case. With several reviewers, configure the deputy topic to reach a second human. The health endpoint
+Whatever a reviewer does about a case after an urgent or overdue alert acknowledges it: an answer, a decision, or a private
+note when the rest has to wait. With several reviewers there is also **Assign to me**, and if nobody acts within five minutes the
+worker queues a `deputy` notice, even if the first page was accepted by the relay. An appeal starts its own triage clock.
+A closed case with a task left still shows its next deadline. With several reviewers, configure the deputy topic to reach a second human. The health endpoint
 also reports the oldest pending notice and the number of cases with unacknowledged alerts.
-Monitor those fields independently from the site. If delivery stops, a duty reviewer must
+In the console, a custodian reads above the cases when notices weren't sent or a product didn't take over a decision for more than
+15 minutes. Monitor those fields independently from the site. If delivery stops, a duty reviewer must
 inspect pending work and contact the deputy directly. Exercise the failure path with synthetic
 cases and record time to acknowledgment and visibility changes.
 
@@ -212,6 +212,12 @@ a rebuild. Reconcile the entire feed, compare effective decisions to independent
 and check removals before reopening traffic. Never use an intermediate page as a complete snapshot.
 
 ## Repeat reports
+
+**Several people who report the same version of an item are one case for the reviewers.** It says how many they are, holds what each
+of them wrote and the copies they sent, and is as urgent as the most urgent of them. An answer goes to all of them, and one
+decision closes all of it. Each reporter follows a case of their own in Support and never learns of the others. Only the first
+report sends the reviewers a notice, and a later one when it makes the case urgent or hides the item. A notice that was
+[linked to an item](#connecting-a-notice-to-an-item) stays a case of its own, and so do legal and safety cases.
 
 An ordinary report counts once per reporter and item version. A new unsafe, illegal or malware
 category from the same person on an open ordinary case records the additional details, shortens
@@ -236,9 +242,13 @@ Use a staff note for confidential details. Never paste reporter contact informat
 
 ## Tracking separate obligations
 
-The private console defaults to **Needs attention** (`GET /api/cases?status=attention`). It includes
-every open case and closed cases with pending tasks. The explicit Open filter and the unfiltered
-API keep their original behavior. Assigning a case acknowledges an alert without completing the work.
+**Cases** in the console has two tabs. **To do** (`GET /api/cases?status=attention`) lists every open case and the closed ones
+with a task left, what is due first on top. **History** (`status=closed`) lists what is done, the last closed first. A case is
+open, appealed or closed, and never in both.
+
+An answer and the end of a case are one step: **Send and close**. For a reported item, choose **Leave it visible**, which has a
+message to the reporters ready, or **Hide the item** with the reason for its owner. What is seldom needed, such as a hold, is under **More**.
+Only a case about privacy, safety or the law can get deadlines of its own.
 
 Set `Support.IntimateImageFollowUpHours` on both surfaces to schedule removal, identical-copy search
 and notice checks at intake for any request including intimate imagery. This is off by default.
@@ -262,7 +272,8 @@ delivery, exceptions and confirmation. Follow [response procedures](response.md)
 For a closed restriction the proposal date is the earliest permitted restoration. No timer publishes
 content. A different specialist who did not make the restriction must check the evidence and choose
 the lift action after that date. The proposer cannot approve their own proposal. A hold or intervening
-appeal invalidates the proposal. Close the stale task with an explanation, release any hold under
+appeal invalidates the proposal. Where [one person reviews everything](#when-one-person-runs-the-installation), **Show it again**
+works without a proposal, unless a date was recorded that has to pass first. Close the stale task with an explanation, release any hold under
 the applicable authority and reassess before proposing again. Other independent grounds continue
 to apply. Verify both feed acknowledgment and actual access before telling the owner it is visible.
 
@@ -291,7 +302,7 @@ queue with ID `accounts`. The operator must still check backups manually.
    Keep guest and representative requests under manual review. Do not add `account-deletion` to
    `Processors` when using its special endpoint.
 2. Use the [private processor gateway](privacy-bridge.md) to register the external reference with
-   the original verification revision visible to staff. Third-party queries contain only the case
+   the original verification revision, which the conversation of a privacy case shows. Third-party queries contain only the case
    ID and that revision. Only the dedicated Accounts endpoint receives the authenticated applicant
    subject and original receipt time. Its queue ID matches `ProfileSupport:InstanceId` and its key
    matches `ProfileSupport:DeletionReceiptKey`. The queue ID and origin must also match the private

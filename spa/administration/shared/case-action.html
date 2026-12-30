@@ -171,6 +171,18 @@
           Cancel
         </button>
       }
+      @if (closing(); as closing) {
+        @if (!pending()) {
+          <button
+            type="button"
+            class="btn btn-secondary"
+            [disabled]="!ready()"
+            (click)="submit(closing)"
+          >
+            {{ closing.name }}
+          </button>
+        }
+      }
       <button
         type="submit"
         class="btn"

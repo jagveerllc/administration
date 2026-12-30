@@ -37,6 +37,8 @@ export interface CaseAction {
   /** What is written, above its field. The name when left out. */
   label?: string;
   hint: string;
+  /** What is written already, for the person to change. */
+  text?: string;
   /** Takes something away: its button is red. */
   danger?: boolean;
 }
@@ -128,10 +130,8 @@ export const kindGroups = [
   { id: 'data', name: $localize`Data` },
 ];
 
-export const statuses = [
-  { id: 'new', name: $localize`New`, badge: 'badge-accent' },
-  { id: 'review', name: $localize`In review`, badge: 'badge-info' },
-  { id: 'escalated', name: $localize`Escalated`, badge: 'badge-warning' },
+const statuses = [
+  { id: 'open', name: $localize`Open`, badge: 'badge-accent' },
   { id: 'appealed', name: $localize`Appealed`, badge: 'badge-warning' },
   { id: 'closed', name: $localize`Closed`, badge: '' },
 ];

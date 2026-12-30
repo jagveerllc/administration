@@ -1,47 +1,39 @@
 <div class="page-header">
   <div>
     <h1 class="page-title" i18n>Overview</h1>
-    <p class="page-subtitle" i18n>What waits for an answer, and everything you can manage.</p>
+    <p class="page-subtitle" i18n>What waits for you, and everything you can manage.</p>
   </div>
 </div>
 
-@if (casesEnabled) {
-  <section class="section" aria-labelledby="attention-cases">
+@if (casesEnabled || services.waiting().length) {
+  <section class="section" aria-labelledby="todo">
     <div class="section-header">
-      <h2 class="section-title" id="attention-cases" i18n>Cases needing attention</h2>
-      <a class="btn btn-secondary btn-sm" routerLink="/cases" i18n>All cases</a>
+      <h2 class="section-title" id="todo" i18n>To do</h2>
     </div>
     @if (attention.error(); as detail) {
       <app-load-error
+        class="mb-4 block"
         message="Could not load the cases."
         i18n-message
         [detail]="detail"
         (retry)="attention.load()"
       />
-    } @else if (attention.loading()) {
-      <p class="card flex items-center gap-3 text-sm text-fg-2" role="status">
-        <span class="spinner spinner-sm" aria-hidden="true"></span>
-        <ng-container i18n>Loading cases…</ng-container>
-      </p>
-    } @else if (first().length) {
+    }
+    @if (first().length || queues().length) {
       <ul class="card-flush divide-y divide-line">
         @for (item of first(); track item.id) {
           <li><app-case-row [record]="item" /></li>
         }
-      </ul>
-    } @else {
-      <p class="card text-sm text-fg-2" i18n>No case is waiting for you.</p>
-    }
-  </section>
-}
-
-@if (services.waiting().length) {
-  <section class="section" aria-labelledby="waiting">
-    <div class="section-header">
-      <h2 class="section-title" id="waiting" i18n>Waiting for your decision</h2>
-    </div>
-    @if (queues().length) {
-      <ul class="card-flush divide-y divide-line">
+        @if (attention.items().length > first().length) {
+          <li>
+            <a
+              class="block px-5 py-3.5 text-sm font-medium text-fg transition-colors hover:bg-surface-2"
+              routerLink="/cases"
+              i18n
+              >More cases</a
+            >
+          </li>
+        }
         @for (queue of queues(); track queue.service + '/' + queue.resource + '/' + queue.view) {
           <li>
             <a
@@ -62,13 +54,13 @@
           </li>
         }
       </ul>
-    } @else if (counting()) {
+    } @else if (asking()) {
       <p class="card flex items-center gap-3 text-sm text-fg-2" role="status">
         <span class="spinner spinner-sm" aria-hidden="true"></span>
-        <ng-container i18n>Asking the services…</ng-container>
+        <ng-container i18n>Looking for what waits for you…</ng-container>
       </p>
-    } @else {
-      <p class="card text-sm text-fg-2" i18n>Nothing in the services is waiting for you.</p>
+    } @else if (!attention.error()) {
+      <p class="card text-sm text-fg-2" i18n>Nothing is waiting for you.</p>
     }
   </section>
 }

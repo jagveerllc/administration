@@ -21,7 +21,7 @@ const ticket = {
   id,
   instance: 'general',
   kind: 'report',
-  status: 'review',
+  status: 'open',
   receivedAt: at,
   revision: 1,
   actions: ['reply', 'restrict'],

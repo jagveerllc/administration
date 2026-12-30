@@ -71,7 +71,7 @@ import { type Case, caseName } from './case';
               }
             </span>
             <span class="text-xs text-fg-3">
-              @if (staff() && entry.revision) {
+              @if (numbered() && entry.revision) {
                 <ng-container i18n>Revision {{ entry.revision }}</ng-container> ·
               }
               <time [attr.datetime]="entry.at">{{ entry.at | date: 'medium' }}</time>
@@ -93,6 +93,10 @@ export class Conversation {
   protected readonly caseName = caseName;
   protected readonly topics = computed(() =>
     (this.record().categories ?? []).filter((kind) => kind !== this.record().kind)
+  );
+  /** What a processor confirms about a privacy request names the entry that verified it. */
+  protected readonly numbered = computed(
+    () => this.staff() && (this.record().categories ?? []).includes('privacy')
   );
   // A note is for reviewers, even if one ever came with an applicant's answer.
   protected readonly messages = computed(() =>

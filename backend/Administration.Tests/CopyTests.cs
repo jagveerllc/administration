@@ -55,6 +55,8 @@ public sealed class CopyTests
         var copies = (await reviewer.GetFromJsonAsync<CopyView[]>($"/api/cases/{id}/copies"))!;
         Assert.Equal(["Copied words", "Another view"], copies.Select(c => c.Copy.Text));
         Assert.Equal(Png, Assert.Single(copies[0].Copy.Images!).Data);
+        // Looking again within the hour says nothing new.
+        (await reviewer.GetAsync($"/api/cases/{id}/copies")).EnsureSuccessStatusCode();
         Assert.Equal(before + 1, await db.Reads.CountAsync(r => r.Subject == "reviewer" && r.Instance == queue));
 
         // Neither side of the case sees that there is one.

@@ -31,8 +31,12 @@ public sealed record CaseView(Guid Id, string Instance, string Kind, string Refe
 {
     public string[]? VerifiableKinds { get; init; }
     public DutyView[]? Duties { get; init; }
+    // For a reviewer.
+    public DateTime? ClosedAt { get; init; }
     // For a reviewer who opens one case: the app sent a copy of what was reported.
     public bool? HasCopies { get; init; }
+    // For a reviewer: how many people reported the same version of this item, when it is more than one.
+    public int? Reports { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public ItemDecisionView? ItemDecision { get; init; }
 }
@@ -58,7 +62,7 @@ public sealed class SupportCase
     public required DateTime ReceivedAt { get; init; }
     public DateTime? ClosedAt { get; set; }
     public DateTime? DueAt { get; set; }
-    public string Status { get; set; } = "new";
+    public string Status { get; set; } = "open";
     public string Priority { get; set; } = "routine";
     public bool Held { get; set; }
     public bool Verified { get; set; }
@@ -72,6 +76,9 @@ public sealed class SupportCase
 
     public static readonly string[] Kinds = ["report", "bug", "privacy", "copyright", "counter-notice",
         "intimate-imagery", "child-safety", "threat", "other"];
+
+    // Handled by specialists: what the law may set a deadline for.
+    public bool Special => Clocks.Any(c => !c.IsDuty() && !Ordinary.Contains(c.Category));
 
     // Internal triage targets, never a calculation of a statutory deadline.
     public void Route(IEnumerable<string> kinds, DateTime now)
@@ -136,17 +143,16 @@ public sealed class SupportCase
         if (custody && (!ownAppeal || Status == "closed")) actions.Add(Held ? "release" : "hold");
         if (ownAppeal) return actions.ToArray();
         actions.Add("note");
-        if (Status == "closed")
-        {
-            if (this.Pending().Any()) actions.Add("assign");
-            return actions.ToArray();
-        }
-        actions.AddRange(["assign", "reply", "escalate"]);
+        // The only reviewer has every case already.
+        if (!sole && (Status != "closed" || this.Pending().Any())) actions.Add("assign");
+        if (Status == "closed") return actions.ToArray();
+        actions.Add("reply");
         if (Status == "appealed") actions.AddRange(["uphold", "overturn"]);
         else
         {
             var outstanding = Outstanding().ToArray();
-            if (Clocks.Any(c => c.Category == "privacy") && !Verified) actions.Add("verify");
+            // Refusing somebody who can't show who they are is the one way to close it without that.
+            if (Clocks.Any(c => c.Category == "privacy") && !Verified) actions.AddRange(["verify", "dismiss"]);
             else if (ItemId != null) actions.AddRange(["restrict", "restore"]);
             else if (outstanding.Length == 0) actions.Add("resolve");
             foreach (var processor in outstanding)
@@ -156,14 +162,13 @@ public sealed class SupportCase
                 else if (!Held) actions.Add("check/" + id);
                 actions.Add("failed/" + id);
             }
-            if (ItemId == null && outstanding.Length == 0) actions.Add("dismiss");
         }
         return actions.ToArray();
     }
 
-    public void Escalate(DateTime now)
+    // A step failed: somebody has to look now.
+    public void Raise(DateTime now)
     {
-        if (Status != "appealed") Status = "escalated";
         Priority = "urgent";
         // Preserve the urgent triage deadline if another task is added or completed.
         var triage = Clocks.Where(k => !k.IsDuty() && k.ClosedAt == null).MinBy(k => k.DueAt);
@@ -193,15 +198,11 @@ public sealed class SupportCase
                 break;
             case "assign":
                 Assignee = subject;
-                if (Status == "new") Status = "review";
                 break;
             case "hold": Held = true; break;
             case "release": Held = false; break;
             case "verify": Verified = true; break;
-            case string action when action.StartsWith("failed/", StringComparison.Ordinal):
-            case "escalate":
-                Escalate(now);
-                break;
+            case string action when action.StartsWith("failed/", StringComparison.Ordinal): Raise(now); break;
             case "appeal":
                 Status = "appealed";
                 Appealed = true;
@@ -240,7 +241,8 @@ public sealed class SupportCase
         return new(Id, Instance, Kind, owner ? ItemKind + "/" + ItemId : Reference, original ? "closed" : Status, revision, ReceivedAt, original ? null : staff ? DueAt : Clocks.Where(c => !c.IsDuty() && c.ClosedAt == null).Min(c => (DateTime?)c.DueAt),
             Allowed(subject, staff, custody, now, owner, sole), visible.ToArray(),
             Clocks.Where(c => !c.IsDuty() && (!original || c.Category != "appeal")).Select(c => c.Category).Order().ToArray(), staff ? Held : null, staff ? Assignee : null,
-            staff ? Contact : null, staff ? Representative : null, staff ? Priority : null, staff ? Appealed && ItemId != null ? "owner" : "applicant" : null);
+            staff ? Contact : null, staff ? Representative : null, staff ? Priority : null, staff ? Appealed && ItemId != null ? "owner" : "applicant" : null)
+        { ClosedAt = staff ? ClosedAt : null };
     }
 }
 

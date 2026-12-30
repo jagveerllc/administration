@@ -207,7 +207,7 @@ export function plan(scope, data) {
       Representative: false, ReceivedAt: row.OpenedAt, ClosedAt: row.ClosedAt, Revision: revision,
       DueAt: closed ? null : Clocks.at(-1).DueAt,
       Priority: row.UrgentAt || missing ? 'urgent' : legal ? 'specialist' : 'routine',
-      Status: closed ? 'closed' : appealed ? 'appealed' : missing ? 'escalated' : 'new',
+      Status: closed ? 'closed' : appealed ? 'appealed' : 'open',
       Restriction: last && !last.Temporary ? row.Hidden : null, Verified: false, Held: hold,
       Appealed: appealed || answered, DecidedBy: (answered ? decisions.at(-2) : last)?.Moderator ?? null })
   }

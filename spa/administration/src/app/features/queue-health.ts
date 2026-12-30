@@ -1,67 +1,90 @@
-import { DatePipe } from '@angular/common';
+import { formatDate } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
-import { Component, DestroyRef, inject, signal } from '@angular/core';
-import { ToastService } from '@jagveerllc/platform/ui';
-import { caseId } from '../../../shared/case';
+import { Component, DestroyRef, LOCALE_ID, computed, inject, signal } from '@angular/core';
 import { Cases, type Health } from '../core/cases';
 
 // A malformed or incomplete answer must not look like an empty queue.
 function valid(snapshot: Health): boolean {
   const count = (n: number) => Number.isSafeInteger(n) && n >= 0;
+  const time = (at: string | null) => at === null || Number.isFinite(Date.parse(at));
   return (
     typeof snapshot?.dispatchConfigured === 'boolean' &&
-    [snapshot.pending, snapshot.unacknowledged, snapshot.overdue].every(count) &&
-    (snapshot.oldestPending === null ||
-      (typeof snapshot.oldestPending === 'string' &&
-        Number.isFinite(Date.parse(snapshot.oldestPending)))) &&
+    count(snapshot.pending) &&
+    time(snapshot.oldestPending) &&
     Array.isArray(snapshot.feeds) &&
     snapshot.feeds.every(
       (f) =>
         !!f &&
         typeof f.instance === 'string' &&
         /^[a-z][a-z0-9-]{0,62}$/.test(f.instance) &&
-        typeof f.epoch === 'string' &&
-        caseId(f.epoch) &&
         count(f.position) &&
         count(f.acknowledged) &&
-        f.acknowledged <= f.position
+        f.acknowledged <= f.position &&
+        time(f.waitingSince)
     ) &&
     new Set(snapshot.feeds.map((f) => f.instance)).size === snapshot.feeds.length
   );
 }
 
-/** What waits in all queues of the operator, and whether each product has taken its decisions. Read when it is opened. */
+/** A notice or a decision that waits longer than this didn't arrive. */
+const LATE = 15 * 60_000;
+const late = (since: string | null): since is string =>
+  since !== null && Date.now() - Date.parse(since) > LATE;
+
+/** Says so when notices to people or decisions for a service don't arrive, and nothing while they do. */
 @Component({
   selector: 'app-queue-health',
-  imports: [DatePipe],
   templateUrl: './queue-health.html',
 })
 export class QueueHealth {
-  protected readonly cases = inject(Cases);
+  private readonly cases = inject(Cases);
   private readonly lifecycle = inject(DestroyRef);
-  private readonly toast = inject(ToastService);
-  protected readonly snapshot = signal<Health | null>(null);
+  private readonly locale = inject(LOCALE_ID);
+  private readonly snapshot = signal<Health | null>(null);
   protected readonly issue = signal('');
+  protected readonly problems = computed(() => {
+    const health = this.snapshot();
+    if (!health) return [];
+    const { pending, oldestPending, dispatchConfigured, feeds } = health;
+    return [
+      ...(!dispatchConfigured
+        ? [
+            $localize`Notices about cases aren’t set up: nobody gets an email about a new case or an answer.`,
+          ]
+        : late(oldestPending)
+          ? [
+              $localize`${pending} notices about cases couldn’t be sent, the first from ${this.time(oldestPending)}.`,
+            ]
+          : []),
+      ...feeds.flatMap(({ instance, waitingSince }) =>
+        late(waitingSince)
+          ? $localize`${this.cases.serviceName(instance)} hasn’t taken over any decision to hide or show an item since ${this.time(waitingSince)}.`
+          : []
+      ),
+    ];
+  });
 
   constructor() {
-    void this.refresh();
+    void this.check();
   }
 
-  protected async refresh(): Promise<void> {
-    this.snapshot.set(null);
+  protected async check(): Promise<void> {
     this.issue.set('');
     try {
       const snapshot = await this.cases.health();
       if (this.lifecycle.destroyed) return;
-      if (valid(snapshot)) this.snapshot.set(snapshot);
-      else this.issue.set($localize`The answer was incomplete. Refresh to try again.`);
+      if (!valid(snapshot)) throw new Error('Not the state of the queues');
+      this.snapshot.set(snapshot);
     } catch (error) {
-      this.issue.set($localize`Could not load the queue health. Try again.`);
-      // Not this operator's any more: its tab goes, and with it this page.
-      if (error instanceof HttpErrorResponse && [403, 404].includes(error.status)) {
+      this.snapshot.set(null);
+      // Not this operator's any more.
+      if (error instanceof HttpErrorResponse && [401, 403, 404].includes(error.status))
         this.cases.canReadHealth.set(false);
-        this.toast.error($localize`You don’t watch over the queues any more.`);
-      }
+      else this.issue.set($localize`Could not check whether notices and decisions arrive.`);
     }
+  }
+
+  private time(at: string): string {
+    return formatDate(at, 'medium', this.locale);
   }
 }

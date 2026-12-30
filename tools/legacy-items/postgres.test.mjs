@@ -112,7 +112,7 @@ test('migrate empty and populated queues and reject PostgreSQL drift from ' + pi
   check('SELECT "Position","ItemId","Version","Hidden","Temporary" FROM "Decisions" ORDER BY "Position"',
     '1|00000000-0000-0000-0000-000000000001|V1|t|f\n2|00000000-0000-0000-0000-000000000002|V1|t|f\n3|00000000-0000-0000-0000-000000000003|V3|t|t\n4|00000000-0000-0000-0000-000000000004|V4|t|f\n5|00000000-0000-0000-0000-000000000002|V2|f|f')
   check(`SELECT "Owner","Status","Priority","DueAt" FROM "Cases" WHERE "ItemId"='00000000-0000-0000-0000-000000000003'`,
-    'workspace/ws_00000000000000000000000002|new|urgent|2026-01-02 00:00:00+00')
+    'workspace/ws_00000000000000000000000002|open|urgent|2026-01-02 00:00:00+00')
   check(`SELECT "Owner","Status","DecidedBy","DueAt" FROM "Cases" WHERE "ItemId"='00000000-0000-0000-0000-000000000004'`,
     'sub-author|appealed|sub-moderator|2026-01-05 00:00:00+00')
   check(`SELECT count(*) FROM "Entries" WHERE "Message" LIKE '%9007199254740997%' AND "Audience"='internal'`, '1')

@@ -213,8 +213,30 @@ public sealed class AppealTests
         Assert.DoesNotContain("itemDecision", await member.GetStringAsync($"/api/support/cases/{hidden.Id}"));
         Assert.Empty(hidden.Actions);
 
-        (await reviewer.PostAsJsonAsync($"/api/cases/{cases[0]}/actions",
-            new CaseAction(Guid.NewGuid(), 1, "restore", "Thank you, but this is fine"))).EnsureSuccessStatusCode();
+        // For the reviewer it is one case, with what each of them wrote.
+        var item = Assert.Single((await reviewer.GetFromJsonAsync<CasePage>($"/api/cases?instance={queue}&status=attention"))!.Items);
+        Assert.Equal((cases[0], "urgent"), (item.Id, item.Priority));
+        item = (await reviewer.GetFromJsonAsync<CaseView>($"/api/cases/{item.Id}"))!;
+        Assert.Equal(3, item.Reports);
+        Assert.Equal(3, item.Messages.Count(m => m.Author == "applicant" && m.Message.Contains("My private reason")));
+        async Task Act(string action, string message)
+        {
+            var result = await reviewer.PostAsJsonAsync($"/api/cases/{item.Id}/actions", new CaseAction(Guid.NewGuid(), item.Revision, action, message));
+            result.EnsureSuccessStatusCode();
+            item = (await result.Content.ReadFromJsonAsync<CaseView>())!;
+        }
+        await Act("reply", "We are looking at it");
+        await Act("restore", "Thank you, but this is fine");
+        Assert.Equal(3, item.Reports);
+        Assert.Empty((await reviewer.GetFromJsonAsync<CasePage>($"/api/cases?instance={queue}&status=attention"))!.Items);
+        Assert.Equal(cases[0], Assert.Single((await reviewer.GetFromJsonAsync<CasePage>($"/api/cases?instance={queue}&status=closed"))!.Items).Id);
+        // Each reporter has a case of their own, with the same answers.
+        foreach (var (id, reporter) in cases.Zip(["one", "two", "three"]))
+        {
+            var own = (await site.Connect(queue + reporter, "support-api", "support").GetFromJsonAsync<CaseView>($"/api/support/cases/{id}"))!;
+            Assert.Equal(["We are looking at it", "Thank you, but this is fine"], own.Messages.Skip(1).Select(m => m.Message));
+            Assert.Equal(("closed", null), (own.Status, own.Reports));
+        }
         var shown = Assert.Single((await member.GetFromJsonAsync<CasePage>("/api/support/cases"))!.Items);
         Assert.Equal("After review, we asked the product to restore your item.", Assert.Single(shown.Messages.Skip(1)).Message);
         Assert.Equal("closed", shown.Status);
@@ -225,8 +247,10 @@ public sealed class AppealTests
             .Select(n => new { n.CaseId, Audiences = db.Entries.Where(e => e.CaseId == n.CaseId && e.Revision == n.Revision).Select(e => e.Audience).ToList() })
             .ToListAsync();
         Assert.All(told, n => Assert.Single(n.Audiences));
-        Assert.Equal(2, told.Count(n => n.CaseId == cases[2] && n.Audiences[0] == "owner"));
-        Assert.Equal(3, told.Count(n => n.Audiences[0] == "applicant"));
+        Assert.Equal(2, told.Count(n => n.CaseId == cases[0] && n.Audiences[0] == "owner"));
+        Assert.Equal(6, told.Count(n => n.Audiences[0] == "applicant"));
+        // And the reviewer heard of the first report, and that it was hidden.
+        Assert.Equal(["routine", "urgent"], await db.Notices.Where(n => n.Instance == queue && n.Topic != "response").Select(n => n.Topic).Order().ToArrayAsync());
     }
 
     [Theory]
@@ -246,8 +270,8 @@ public sealed class AppealTests
             result.EnsureSuccessStatusCode();
             return (await result.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
         }
-        Task<HttpResponseMessage> Decide(Guid id, string action) => reviewer.PostAsJsonAsync($"/api/cases/{id}/actions",
-            new CaseAction(Guid.NewGuid(), 1, action, "Reviewed version"));
+        async Task<HttpResponseMessage> Decide(Guid id, string action) => await reviewer.PostAsJsonAsync($"/api/cases/{id}/actions",
+            new CaseAction(Guid.NewGuid(), (await reviewer.GetFromJsonAsync<CaseView>($"/api/cases/{id}"))!.Revision, action, "Reviewed version"));
         var original = await Report("one", "v1");
         await Report("two", "v1");
         await Report("three", "v1");
@@ -261,7 +285,7 @@ public sealed class AppealTests
         var initial = await db.Cases.Include(c => c.History).SingleAsync(c => c.Id == original);
         var applicant = initial.View(queue + "one", false, false, DateTime.UtcNow);
         Assert.Equal("Reviewed version", applicant.Messages.Last().Message);
-        Assert.Empty(initial.View("author", false, false, DateTime.UtcNow, true).Messages);
+        Assert.Equal(newerBlock ? ["hide"] : ["hide", "show"], initial.History.Where(e => e.Audience == "owner").OrderBy(e => e.Revision).Select(e => e.Action));
         Assert.False(await db.Cases.AnyAsync(c => c.Instance == queue && c.Status != "closed"));
     }
 }

@@ -1,7 +1,8 @@
-import type { Case, CaseAction } from '../../../shared/case';
+import type { CaseAction } from '../../../shared/case';
+import type { StaffCase } from '../core/cases';
 
 /** Where an action stands on the page of a case. */
-export type Place = 'reply' | 'note' | 'decision' | 'item' | 'handling' | 'task';
+export type Place = 'reply' | 'close' | 'note' | 'decision' | 'item' | 'task' | 'more';
 
 interface PlacedAction extends CaseAction {
   place: Place;
@@ -11,9 +12,15 @@ const known: PlacedAction[] = [
   {
     id: 'reply',
     place: 'reply',
-    name: $localize`Send reply`,
+    name: $localize`Send`,
     label: $localize`Reply to the applicant`,
     hint: $localize`The applicant will see this message. Exclude private details about other people.`,
+  },
+  {
+    id: 'resolve',
+    place: 'close',
+    name: $localize`Send and close`,
+    hint: '',
   },
   {
     id: 'note',
@@ -23,84 +30,45 @@ const known: PlacedAction[] = [
     hint: $localize`Nobody else sees it. Keep sensitive evidence out of notes.`,
   },
   {
-    id: 'resolve',
-    place: 'decision',
-    name: $localize`Resolve case`,
-    hint: $localize`Describe the resolution for the applicant. Omit private notes and protected evidence.`,
-  },
-  {
     id: 'uphold',
     place: 'decision',
-    name: $localize`Uphold decision`,
-    hint: $localize`Explain the independent review and why the original decision stands.`,
+    name: $localize`Keep the decision`,
+    hint: $localize`Say what you looked at again and why the decision stands. The person who appealed gets this message.`,
   },
   {
     id: 'overturn',
     place: 'decision',
-    name: $localize`Overturn decision`,
-    hint: $localize`Explain the independent review, revised decision and remedy.`,
+    name: $localize`Change the decision`,
+    hint: $localize`Say what you looked at again and what changes now. The person who appealed gets this message.`,
   },
   {
     id: 'restore',
     place: 'decision',
-    name: $localize`Restore access`,
-    hint: $localize`Explain the outcome to the applicant. Omit private details. Check for other applicable restrictions first.`,
-  },
-  {
-    id: 'dismiss',
-    place: 'decision',
-    name: $localize`Dismiss case`,
-    hint: $localize`Give the applicant a reason for dismissal and explain any available remedies.`,
+    name: $localize`Leave it visible`,
+    label: $localize`Message to whoever reported it`,
+    hint: $localize`The item stays as it is. Exclude private details about other people.`,
+    text: $localize`We looked at what you reported, and it can stay. Thank you for telling us.`,
   },
   {
     id: 'restrict',
     place: 'decision',
-    name: $localize`Restrict access`,
-    hint: $localize`Explain why this item requires a restriction and cite the applicable rule.`,
+    name: $localize`Hide the item`,
+    label: $localize`Message to the content owner`,
+    hint: $localize`Say which rule the item breaks and why. Never identify the reporter.`,
     danger: true,
   },
   {
-    id: 'link-item',
-    place: 'item',
-    name: $localize`Verify and link item`,
-    hint: $localize`Check the product item against the original complaint. Explain your match. Linking alone leaves visibility unchanged.`,
+    id: 'dismiss',
+    place: 'decision',
+    name: $localize`Refuse the request`,
+    hint: $localize`For somebody who can’t show who they are. Give the applicant the reason and explain any available remedies.`,
   },
   {
     id: 'lift-restriction',
     place: 'item',
-    name: $localize`Approve restoration`,
-    hint: $localize`Review the proposal and confirm no blocking notice or order. Explain the remedy to the owner. Other restrictions remain in force.`,
-  },
-  {
-    id: 'assign',
-    place: 'handling',
-    name: $localize`Assign to me`,
-    hint: $localize`Explain why you are taking responsibility for this case. This also acknowledges an open alert about it.`,
-  },
-  {
-    id: 'escalate',
-    place: 'handling',
-    name: $localize`Escalate`,
-    hint: $localize`Describe the urgency and who needs to review this case.`,
-  },
-  {
-    id: 'hold',
-    place: 'handling',
-    name: $localize`Place hold`,
-    hint: $localize`Record the authority, scope and next review date. This hold preserves the Support case only. Arrange any necessary holds with other services separately.`,
-  },
-  {
-    id: 'release',
-    place: 'handling',
-    name: $localize`Release hold`,
-    hint: $localize`Confirm the authority to end preservation and explain your decision.`,
-  },
-  {
-    id: 'earlier-receipt',
-    place: 'task',
-    name: $localize`Record earlier receipt`,
-    label: $localize`Private reason and reference`,
-    hint: $localize`Enter when the original email arrived, before this case was opened. Explain how you confirmed the time. Pending deadlines can only move earlier.`,
+    name: $localize`Show it again`,
+    label: $localize`Message to the content owner`,
+    hint: $localize`First make sure that no notice or order stands against it. The item stays hidden while another restriction remains.`,
   },
   {
     id: 'verify',
@@ -114,13 +82,55 @@ const known: PlacedAction[] = [
     name: $localize`Verify account deletion request`,
     hint: $localize`For signed-in applicants requesting deletion of their own account. Require proof from Accounts and all configured processors. This does not delete an account.`,
   },
+  {
+    id: 'earlier-receipt',
+    place: 'task',
+    name: $localize`Record earlier receipt`,
+    label: $localize`Private reason and reference`,
+    hint: $localize`Enter when the original email arrived, before this case was opened. Explain how you confirmed the time. Pending deadlines can only move earlier.`,
+  },
+  {
+    id: 'assign',
+    place: 'more',
+    name: $localize`Assign to me`,
+    hint: $localize`Explain why you are taking responsibility for this case.`,
+  },
+  {
+    id: 'link-item',
+    place: 'more',
+    name: $localize`Verify and link item`,
+    hint: $localize`Check the product item against the original complaint. Explain your match. Linking alone leaves visibility unchanged.`,
+  },
+  {
+    id: 'hold',
+    place: 'more',
+    name: $localize`Place hold`,
+    hint: $localize`Record the authority, scope and next review date. This hold preserves the Support case only. Arrange any necessary holds with other services separately.`,
+  },
+  {
+    id: 'release',
+    place: 'more',
+    name: $localize`Release hold`,
+    hint: $localize`Confirm the authority to end preservation and explain your decision.`,
+  },
 ];
 
-/** The answer goes to the person whose content was reported. */
-const toOwner = {
-  label: $localize`Reply to the content owner`,
-  hint: $localize`The content owner will see this reply. Never identify the reporter.`,
-};
+/** What some actions are called and say in this case. */
+function wording(id: string, item: StaffCase): Partial<CaseAction> {
+  // The answer goes to the person whose content was reported.
+  if (id === 'reply' && item.replyAudience === 'owner')
+    return {
+      label: $localize`Reply to the content owner`,
+      hint: $localize`The content owner will see this reply. Never identify the reporter.`,
+    };
+  if (id === 'reply' && item.reports)
+    return {
+      label: $localize`Reply to everyone who reported it`,
+      hint: $localize`All of them will see this message. Exclude private details about other people.`,
+    };
+  if (id === 'restore' && item.itemDecision?.hidden) return { name: $localize`Show it again` };
+  return {};
+}
 
 const STEP = /^(deadline|complete|check|confirm|failed)\/([a-z][a-z0-9-]{0,62})$/;
 
@@ -128,27 +138,27 @@ const STEP = /^(deadline|complete|check|confirm|failed)\/([a-z][a-z0-9-]{0,62})$
  * What the reviewer may do now, as the server lists it, arranged by what it is for. An action this page doesn't know isn't
  * offered.
  */
-export function placed(
-  ids: readonly string[],
-  audience?: Case['replyAudience']
-): Record<Place, CaseAction[]> {
+export function placed(item: StaffCase | null): Record<Place, CaseAction[]> {
+  const ids = item?.actions ?? [];
   // One form records any of the deadlines.
   const deadline = ids.find((id) => id.startsWith('deadline/'));
   const steps = ids
     .filter((id) => !id.startsWith('deadline/') || id === deadline)
     .map(step)
     .filter((action) => !!action);
-  const all = [...known.filter(({ id }) => ids.includes(id)), ...steps].map((action) =>
-    action.id === 'reply' && audience === 'owner' ? { ...action, ...toOwner } : action
-  );
+  const all = [...known.filter(({ id }) => ids.includes(id)), ...steps].map((action) => ({
+    ...action,
+    ...(item && wording(action.id, item)),
+  }));
   const at = (place: Place) => all.filter((action) => action.place === place);
   return {
     reply: at('reply'),
+    close: at('close'),
     note: at('note'),
     decision: at('decision'),
     item: at('item'),
-    handling: at('handling'),
     task: at('task'),
+    more: at('more'),
   };
 }
 
@@ -159,7 +169,7 @@ function step(id: string): PlacedAction | null {
     case 'deadline':
       return {
         id,
-        place: 'task',
+        place: 'more',
         name: $localize`Record deadline`,
         hint: $localize`Record the authority and expected action. For restoration enter the earliest approved time for independent review. No automatic restoration occurs.`,
       };

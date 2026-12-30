@@ -29,6 +29,8 @@ export class CaseActionForm {
   private readonly announcer = inject(Announcer);
   readonly record = input.required<Case>();
   readonly action = input.required<CaseAction>();
+  /** What the same message can do as well, with a button of its own: answer and close. */
+  readonly closing = input<CaseAction | null>(null);
   /** Below the conversation, where there is nothing to cancel. */
   readonly inline = input(false, { transform: booleanAttribute });
   readonly staff = input(false, { transform: booleanAttribute });
@@ -49,7 +51,8 @@ export class CaseActionForm {
   protected readonly duty = linkedSignal(() => this.deadlines()[0] ?? '');
   protected readonly deadline = signal('');
   protected readonly outcome = signal<CaseChange['removalOutcome']>(undefined);
-  protected readonly message = signal('');
+  private readonly text = computed(() => this.action().text ?? '');
+  protected readonly message = linkedSignal(() => this.text());
   protected readonly busy = signal(false);
   protected readonly pending = signal<CaseChange | null>(null);
   protected readonly failure = signal<'refresh' | 'sign-in' | 'retry' | 'invalid' | null>(null);
@@ -77,13 +80,12 @@ export class CaseActionForm {
     );
   });
 
-  protected async submit(): Promise<void> {
+  protected async submit(action = this.action()): Promise<void> {
     const { id, revision, actions } = this.record();
-    const action = this.action();
     if (
       this.busy() ||
       !this.ready() ||
-      !actions.includes(action.id) ||
+      !actions.includes(this.pending()?.action ?? action.id) ||
       this.failure() === 'refresh' ||
       this.failure() === 'sign-in'
     )

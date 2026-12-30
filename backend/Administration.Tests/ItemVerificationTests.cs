@@ -126,7 +126,8 @@ public sealed class ItemVerificationTests
         Assert.Equal("urgent", (await alerts.SingleAsync()).Topic);
         async Task Act(string action, string message) =>
             view = await Result(await staff.PostAsJsonAsync(path + "/actions", new CaseAction(Guid.NewGuid(), view.Revision, action, message)));
-        await Act("assign", "Review today");
+        Assert.DoesNotContain("assign", view.Actions);
+        await Act("note", "Review today");
         Assert.False(await alerts.AnyAsync());
         var link = new CaseAction(Guid.NewGuid(), view.Revision, "link-item", "Verified") { ItemKind = "notice", ItemId = id };
         view = await Result(await staff.PostAsJsonAsync(path + "/actions", link));
@@ -153,7 +154,7 @@ public sealed class ItemVerificationTests
         Assert.Equal(["overdue-duty-copies", "overdue-duty-notice", "overdue-duty-removal"],
             await alerts.OrderBy(n => n.Topic).Select(n => n.Topic).ToArrayAsync());
         view = Assert.Single(await List("attention"));
-        await Act("assign", "Following up");
+        await Act("note", "Following up");
         Assert.False(await alerts.AnyAsync());
         var removal = new CaseAction(Guid.NewGuid(), view.Revision, "complete/removal", "Checked playback, links, files and previews");
         Assert.Equal(HttpStatusCode.BadRequest, (await staff.PostAsJsonAsync(path + "/actions", removal)).StatusCode);

@@ -35,24 +35,31 @@ public static class CaseDuties
         var ownAppeal = !sole && ticket.Appealed && ticket.DecidedBy == subject;
         if (!ownAppeal && ticket.Pending().Any(FromIntake))
             yield return "earlier-receipt";
+        var restorable = ticket.Status == "closed" && ticket.Restriction == true && !ticket.Held;
         foreach (var kind in Kinds)
         {
             var pending = ticket.Pending().SingleOrDefault(k => k.Category == "duty-" + kind);
+            var restores = kind == "restoration" && restorable;
             if (pending == null)
             {
-                if (kind == "restoration"
-                    ? ticket.Status == "closed" && ticket.Restriction == true && !ticket.Held
-                    : !ownAppeal)
+                // One reviewer needs no proposal of their own. A date is only for a case that has to wait for one.
+                if (restores && sole) yield return "lift-restriction";
+                if (kind == "restoration" ? restores && (ticket.Special || !sole) : ticket.Special && !ownAppeal)
                     yield return "deadline/" + kind;
                 continue;
             }
             if (ownAppeal) continue;
             yield return "complete/" + kind;
-            if (kind != "restoration" || ticket.Status != "closed" || ticket.Restriction != true ||
-                now < pending.DueAt || !sole && ticket.DecidedBy == subject || ticket.Held) continue;
+            if (!restores || now < pending.DueAt) continue;
+            if (sole)
+            {
+                yield return "lift-restriction";
+                continue;
+            }
+            if (ticket.DecidedBy == subject) continue;
             var proposal = ticket.History.Where(e => e.Staff && e.Action == "deadline/restoration")
                 .OrderByDescending(e => e.Revision).FirstOrDefault();
-            if (proposal != null && (sole || proposal.Subject != subject) &&
+            if (proposal != null && proposal.Subject != subject &&
                 !ticket.History.Any(e => e.Revision > proposal.Revision && e.Action is "appeal" or "hold" or "release"))
                 yield return "lift-restriction";
         }
@@ -82,11 +89,11 @@ public static class CaseDuties
         {
             var lift = request.Action == "lift-restriction";
             var kind = lift ? "restoration" : request.Action[9..];
-            var task = ticket.Pending().Single(c => c.Category == "duty-" + kind);
-            if (kind == "removal" && (FromIntake(task) || request.RemovalOutcome != null) &&
+            var task = ticket.Pending().SingleOrDefault(c => c.Category == "duty-" + kind);
+            if (kind == "removal" && (FromIntake(task!) || request.RemovalOutcome != null) &&
                 request.RemovalOutcome is not ("serving-checked" or "not-applicable"))
                 throw Rejection.Invalid();
-            task.ClosedAt = now;
+            if (task != null) task.ClosedAt = now;
             if (lift) ticket.Restriction = false;
         }
         ticket.Revision++;

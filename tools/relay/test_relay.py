@@ -207,7 +207,7 @@ class TestRelay(unittest.TestCase):
 
     def test_routes_and_separation(self):
         cfg = self.read()
-        for role, topics in {"duty": ["routine", "reply", "visibility"], "emergency": [
+        for role, topics in {"duty": ["routine", "reply"], "emergency": [
                 "urgent", "overdue-child-safety", "overdue-appeal", "overdue-duty-preservation",
                 "overdue-duty-copies", "overdue-duty-rights", "overdue-duty-removal",
                 "overdue-duty-restoration", "overdue-duty-filing", "overdue-duty-notice"],

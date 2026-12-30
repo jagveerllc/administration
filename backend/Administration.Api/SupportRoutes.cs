@@ -53,7 +53,12 @@ internal static class SupportRoutes
                     .MinAsync(n => (DateTime?)n.CreatedAt, ct),
                 Unacknowledged = await CaseMaintenance.Unacknowledged(db, queues).Select(n => n.CaseId).Distinct().CountAsync(ct),
                 Overdue = await db.Cases.CountAsync(c => queues.Contains(c.Instance) && c.DueAt < now, ct),
-                Feeds = await db.Heads.Where(h => queues.Contains(h.Instance)).ToArrayAsync(ct)
+                Feeds = await db.Heads.Where(h => queues.Contains(h.Instance)).OrderBy(h => h.Instance).Select(h => new
+                {
+                    h.Instance, h.Epoch, h.Position, h.Acknowledged,
+                    // The oldest decision that the service hasn't taken over.
+                    WaitingSince = db.Decisions.Where(d => d.Instance == h.Instance && d.Position > h.Acknowledged).Min(d => (DateTime?)d.At)
+                }).ToArrayAsync(ct)
             };
         });
 

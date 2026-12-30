@@ -75,7 +75,7 @@ public sealed class CaseMaintenanceTests
     }
 
     [Fact]
-    public async Task Appeal_does_not_reopen_old_triage_alerts_but_keeps_live_duties_and_new_alerts()
+    public async Task What_a_reviewer_does_answers_an_alert_and_an_open_duty_survives_an_appeal()
     {
         await using var app = new ConsoleFactory();
         using var host = app.Connect();
@@ -85,14 +85,15 @@ public sealed class CaseMaintenanceTests
         var ticket = new AppealCase(app, clock, sink);
         var unclaimed = CaseMaintenance.Unacknowledged(db, [ticket.Queue]);
         await ticket.Report();
-        await ticket.Act("staff", "escalate");
+        clock.Now = clock.Now.AddHours(25);
         await ticket.Process();
-        Assert.Equal(2, await unclaimed.CountAsync()); // Urgent and overdue copyright triage.
+        Assert.Equal("overdue-copyright", (await unclaimed.SingleAsync()).Topic);
+        await ticket.Act("staff", "restrict");
+        Assert.False(await unclaimed.AnyAsync());
         await ticket.Act("staff", "deadline/notice", clock.Now);
         await ticket.Process();
-        var duty = await unclaimed.SingleAsync(n => n.Topic == "overdue-duty-notice");
-        await ticket.Act("staff", "restrict");
-        Assert.Equal(duty.Id, (await unclaimed.SingleAsync()).Id);
+        var duty = await unclaimed.SingleAsync();
+        Assert.Equal("overdue-duty-notice", duty.Topic);
 
         clock.Now = clock.Now.AddMinutes(6);
         await ticket.Act("author", "appeal");
@@ -101,10 +102,11 @@ public sealed class CaseMaintenanceTests
         var deputy = await db.Notices.SingleAsync(n => n.CaseId == ticket.Id && n.Topic == "deputy");
         Assert.Equal(duty.Revision, deputy.Revision);
         await ticket.Act("deputy", "complete/notice");
-        await ticket.Act("deputy", "escalate");
+        Assert.False(await unclaimed.AnyAsync());
+        clock.Now = clock.Now.AddHours(25);
         await ticket.Process();
-        Assert.Equal(["overdue-appeal", "urgent"], await unclaimed.OrderBy(n => n.Topic).Select(n => n.Topic).ToArrayAsync());
-        await ticket.Act("deputy", "assign");
+        Assert.Equal("overdue-appeal", (await unclaimed.SingleAsync()).Topic);
+        await ticket.Act("deputy", "note");
         Assert.False(await unclaimed.AnyAsync());
     }
 
@@ -221,7 +223,7 @@ public sealed class CaseMaintenanceTests
         var at = clock.Now.UtcDateTime.AddHours(-1);
         var ticket = new SupportCase { Instance = "north", Reference = "notice", Kind = "copyright", ReceivedAt = at };
         ticket.Route(["copyright"], at);
-        if (closed) ticket.Act(new(Guid.NewGuid(), 1, "dismiss", "Done"), "staff", true, false, at, false);
+        if (closed) ticket.Act(new(Guid.NewGuid(), 1, "resolve", "Done"), "staff", true, false, at, false);
         CaseDuties.Apply(ticket, new(Guid.NewGuid(), ticket.Revision, "deadline/notice", "Required") { Deadline = at }, "staff", at);
         db.Cases.Add(ticket);
         await db.SaveChangesAsync();
@@ -241,7 +243,7 @@ public sealed class CaseMaintenanceTests
         Assert.False(await db.Notices.AnyAsync(n => n.Topic == "deputy"));
         if (!closed)
         {
-            ticket.Act(new(Guid.NewGuid(), ticket.Revision, "escalate", "Urgent"), "staff", true, false, at, false);
+            ticket.Raise(at);
             CaseDuties.Apply(ticket, new(Guid.NewGuid(), ticket.Revision, "complete/notice", "Done"), "staff", at);
             Assert.Equal(at, ticket.DueAt);
         }
@@ -268,7 +270,7 @@ public sealed class CaseMaintenanceTests
         db.ChangeTracker.Clear();
         Assert.Equal(2, await db.Notices.CountAsync(n => n.DeliveredAt == null));
         Assert.Equal(2, await db.Clocks.CountAsync(c => c.AlertedAt != null));
-        Assert.Equal("escalated", (await db.Cases.SingleAsync()).Status);
+        Assert.True(await db.Cases.SingleAsync() is { Status: "open", Priority: "urgent" });
         sink.Available = true;
         await service.Process(default);
         Assert.Equal(2, sink.Requests.Count);
@@ -373,7 +375,7 @@ public sealed class CaseMaintenanceTests
             var item = new SupportCase
             {
                 Instance = source == "foreign" ? "south" : "north", ReceivedAt = at,
-                Kind = "threat", Reference = source, Status = source == "closed" ? "closed" : "new"
+                Kind = "threat", Reference = source, Status = source == "closed" ? "closed" : "open"
             };
             item.Route(["threat"], at);
             db.Cases.Add(item);

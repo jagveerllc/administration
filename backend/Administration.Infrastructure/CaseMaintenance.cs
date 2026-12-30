@@ -9,14 +9,14 @@ namespace Administration.Infrastructure;
 public sealed class CaseMaintenance(IDbContextFactory<OperationsDb> factory, TimeProvider clock, SupportSettings settings,
     IHttpClientFactory clients)
 {
-    // Transport success is not a human acknowledgement. A reviewer must take responsibility
-    // after the alert. An appeal starts fresh triage, but an open duty survives the decision.
+    // Transport success is not a human acknowledgement. A reviewer must do something about the case
+    // after the alert, if only a note.
     public static IQueryable<WorkNotice> Unacknowledged(OperationsDb db, string[] queues) =>
         db.Notices.Where(n => queues.Contains(n.Instance) && (n.Topic == "urgent" || n.Topic.StartsWith("overdue-")) &&
             db.Cases.Any(c => c.Id == n.CaseId && (n.Topic.StartsWith("overdue-")
                 ? c.Clocks.Any(k => k.ClosedAt == null && k.AlertedAt == n.CreatedAt && "overdue-" + k.Category == n.Topic)
-                : c.Status != "closed" && !c.History.Any(e => e.Action == "appeal" && e.Revision > n.Revision))) &&
-            !db.Entries.Any(e => e.CaseId == n.CaseId && e.Revision > n.Revision && e.Staff && e.Action == "assign"));
+                : c.Status != "closed")) &&
+            !db.Entries.Any(e => e.CaseId == n.CaseId && e.Revision > n.Revision && e.Staff && e.Subject != null));
 
     public async Task Process(CancellationToken ct)
     {
@@ -38,14 +38,14 @@ public sealed class CaseMaintenance(IDbContextFactory<OperationsDb> factory, Tim
         var now = clock.GetUtcNow().UtcDateTime;
         await using var db = await factory.CreateDbContextAsync(ct);
         // Clock and outbox share a commit. A message or reassignment never postpones a deadline.
+        var further = CaseDesk.Further(db);
         var due = await db.Cases.Include(c => c.Clocks)
-            .Where(c => queues.Contains(c.Instance) && c.Clocks.Any(k => k.DueAt <= now && k.ClosedAt == null && k.AlertedAt == null))
+            .Where(c => !further.Any(f => f.Id == c.Id) && queues.Contains(c.Instance) && c.Clocks.Any(k => k.DueAt <= now && k.ClosedAt == null && k.AlertedAt == null))
             .OrderBy(c => c.DueAt).Take(100).ToArrayAsync(ct);
         foreach (var ticket in due)
         {
             ticket.Revision++;
             ticket.Priority = "urgent";
-            if (!ticket.Appealed && ticket.Status != "closed") ticket.Status = "escalated";
             foreach (var item in ticket.Clocks.Where(k => k.DueAt <= now && k.ClosedAt == null && k.AlertedAt == null))
             {
                 item.AlertedAt = now;

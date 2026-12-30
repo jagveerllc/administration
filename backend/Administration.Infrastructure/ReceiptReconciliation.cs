@@ -57,7 +57,7 @@ public sealed class ReceiptReconciliation(IDbContextFactory<OperationsDb> factor
             ticket.Revision++;
             if (!fulfilled)
             {
-                ticket.Escalate(now);
+                ticket.Raise(now);
                 db.Notices.Add(new WorkNotice { CaseId = id, Instance = queue.Id, Revision = ticket.Revision,
                     CreatedAt = now, Topic = "urgent" });
             }

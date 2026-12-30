@@ -58,7 +58,7 @@ public sealed class SoleReviewerTests
     }
 
     [Fact]
-    public void They_propose_and_approve_the_restoration_of_an_upheld_item()
+    public void They_restore_an_upheld_item_in_one_step_unless_it_has_to_wait_for_a_date()
     {
         var at = DateTime.UtcNow.AddDays(-2);
         var ticket = new SupportCase
@@ -66,7 +66,10 @@ public sealed class SoleReviewerTests
             Instance = "north", Kind = "copyright", Reference = "notice/42", ReceivedAt = at, Status = "closed", ClosedAt = at,
             ItemKind = "notice", ItemId = "42", ItemVersion = "v1", Restriction = true, DecidedBy = "one", Appealed = true
         };
+        ticket.Clocks.Add(new CaseClock { Category = "copyright", DueAt = at, ClosedAt = at });
+        Assert.Contains("lift-restriction", CaseDuties.Steps(ticket, "one", at, true));
         CaseDuties.Apply(ticket, new(Guid.NewGuid(), 1, "deadline/restoration", "Proposed") { Deadline = at.AddDays(1) }, "one", at, true);
+        Assert.DoesNotContain("lift-restriction", CaseDuties.Steps(ticket, "one", at, true));
         ticket.History.Add(new CaseEntry
         {
             CaseId = ticket.Id, RequestId = Guid.NewGuid(), Subject = "one", Action = "deadline/restoration", Revision = 2, Staff = true,
@@ -74,6 +77,11 @@ public sealed class SoleReviewerTests
         });
         Assert.DoesNotContain("lift-restriction", CaseDuties.Steps(ticket, "one", DateTime.UtcNow));
         CaseDuties.Apply(ticket, new(Guid.NewGuid(), 2, "lift-restriction", "Approved"), "one", DateTime.UtcNow, true);
+        Assert.False(ticket.Restriction);
+        Assert.Empty(ticket.Pending());
+
+        ticket.Restriction = true;
+        CaseDuties.Apply(ticket, new(Guid.NewGuid(), 3, "lift-restriction", "No date to wait for"), "one", DateTime.UtcNow, true);
         Assert.False(ticket.Restriction);
     }
 

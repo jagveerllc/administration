@@ -66,7 +66,7 @@ test('a surviving case with erased reports retains its temporary hide and receiv
   assert.equal(manifest.temporary, 1)
   const [ticket] = rows.Cases
   assert.equal(ticket.Held, true)
-  assert.equal(ticket.Status, 'escalated')
+  assert.equal(ticket.Status, 'open')
   assert.equal(ticket.Priority, 'urgent')
   assert.equal(ticket.DueAt, openedAt)
   assert.equal(ticket.Applicant, undefined)
