@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.0 (2026-12-30)
+
+- **The console starts with what needs attention**: every open case, and closed cases that still have tasks. The overview shows the same list
+  (`GET /api/cases?status=attention`). **Open** and the API without a filter work as before.
+- **A case shows whether the app has the decision.** A reviewer who may see private details finds the latest decision about the item across all cases, and
+  whether the app has acknowledged it.
+- **Requests about intimate images can get their deadlines by themselves**: `Support.IntimateImageFollowUpHours`, off by default, schedules the removal, the search
+  for copies and the notices when the request arrives. An earlier email brings them forward, and a task ends with its outcome or the reason why it doesn't apply.
+- Support says what such a request needs, also when somebody adds the topic to another one.
+- Two optional steps for privacy requests, `service-records` and `external-copies`, have guidance in the console.
+- The guides say what one operator alone can and can't show with a restore drill ([recovery](docs/recovery.md)).
+- Upgraded: the shared packages 0.1.9.
+
 ## 0.3.0 (2026-12-30)
 
 - **What waits for an operator is counted**: the overview lists it for every service, with the names of the first records, and the menus and
