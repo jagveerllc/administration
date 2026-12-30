@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.1 (2026-12-30)
+
+- **The numbers in the menus go when the work is done**: after a change every number of the service is counted again, and once more a few seconds later. Opening
+  a list also corrects its number.
+
 ## 0.4.0 (2026-12-30)
 
 - **The console starts with what needs attention**: every open case, and closed cases that still have tasks. The overview shows the same list

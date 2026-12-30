@@ -3,6 +3,7 @@ import { ToastService } from '@jagveerllc/platform/ui';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TestSite } from '../../shared/testing';
 import { OperatorApi } from './core/api';
+import { SETTLED } from './core/services';
 import { manifest, openConsole, row } from './testing';
 
 const path = '/api/instances/east/resources/loans';
@@ -275,8 +276,12 @@ describe('The services in the console', () => {
     await site.settle();
     await site.answer(asked, { items: [row], nextCursor: null });
     expect(site.control('Asked for').getAttribute('aria-selected')).toBe('true');
-    expect(site.control('Asked for').textContent).toContain('1+');
-    expect(site.control('Telescope loans', '#service-nav').textContent).toContain('1+');
+    // The list that was just read says how many wait, and not what was counted before.
+    for (const place of [
+      site.control('Asked for'),
+      site.control('Telescope loans', '#service-nav'),
+    ])
+      expect(place.textContent).toContain('(1 waiting for you)');
 
     await site.go('/');
     await site.answer(asked, { items: [], nextCursor: null });
@@ -287,6 +292,52 @@ describe('The services in the console', () => {
     await site.go('/');
     await site.answer(asked, { detail: 'It is asleep.' }, 503);
     expect(site.control('Telescope loans: Asked for').textContent).toContain('It is asleep.');
+  });
+
+  it('counts everything in a service again after a change, and once more when it has settled', async () => {
+    const [resource] = manifest.resources;
+    const views = [
+      { id: 'asked', label: 'Asked for', queue: true },
+      { id: 'all', label: 'All' },
+    ];
+    const actions = [{ ...resource.actions[0], kind: 'approve', requiresReason: false }];
+    const loans = { ...resource, views, actions };
+    site = await openConsole({
+      path: '/',
+      first: { ...manifest, resources: [loans, { ...loans, id: 'fines', label: 'Fines' }] },
+    });
+    const asked = path + '?view=asked';
+    const fines = '/api/instances/east/resources/fines?view=asked';
+    /** Answers every open request for these records, whichever part of the page asked. */
+    const answer = async (records: string, items: unknown[]) => {
+      site.http.match(records).forEach((asking) => asking.flush({ items, nextCursor: null }));
+      await site.settle();
+    };
+    const number = (name: string) =>
+      /\((.+) waiting/.exec(site.control(name, '#service-nav').textContent)?.[1];
+    await answer(asked, [row]);
+    await answer(fines, [row]);
+    await site.go('/services/east/loans');
+    await answer(asked, [row]);
+    await site.press('Open', 'tbody');
+    await site.press('Grant loan', '.dialog-footer');
+    const change = site.http.expectOne(grant);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+    try {
+      const { requestId } = change.request.body;
+      change.flush({ requestId, status: 'applied', message: 'Done.', revision: 'r-2' });
+      await site.settle();
+      await answer(asked, []);
+      await answer(fines, [row]);
+      expect(number('Telescope loans')).toBeUndefined();
+      expect(number('Fines')).toBe('1');
+      await vi.advanceTimersByTimeAsync(SETTLED);
+      await answer(asked, []);
+      await answer(fines, []);
+      expect(number('Fines')).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('waits for a service that is being updated, and asks it again by itself', async () => {

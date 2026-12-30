@@ -81,12 +81,17 @@ export class ResourcePage {
   protected readonly selected = signal<Row | null>(null);
   protected readonly creating = signal<Action | null>(null);
   protected readonly records = pagedList<Row>({
-    fetch: (cursor) =>
-      this.api.page(this.instance(), this.resource(), {
-        query: this.query(),
-        view: this.openView(),
-        cursor,
-      }),
+    fetch: async (cursor) => {
+      const [service, resource, view, query] = [
+        this.instance(),
+        this.resource(),
+        this.openView(),
+        this.query(),
+      ];
+      const page = await this.api.page(service, resource, { query, view, cursor });
+      if (!query && !cursor) this.services.counted(service, resource, view, page);
+      return page;
+    },
     noun: [$localize`record`, $localize`records`],
   });
   /** The first one names the record. Of the others, those that say something in this list. A link is in the record. */
@@ -131,7 +136,7 @@ export class ResourcePage {
 
   /** After a change: the list, and what still waits. The record that had the focus may be gone from it. */
   protected async refresh(): Promise<void> {
-    void this.services.count(this.instance(), this.resource());
+    this.services.changed(this.instance());
     await this.records.load({ keep: true });
     afterNextRender(
       () => {

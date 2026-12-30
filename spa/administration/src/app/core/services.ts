@@ -26,6 +26,8 @@ export interface Waiting {
 
 /** How long until a service that is being updated is asked again. */
 const AGAIN = 30_000;
+/** How long after a change its consequences are there too, such as what a payment provider confirms. */
+export const SETTLED = 5_000;
 
 /** The resources of a service under their headings, in the order the service gives them. */
 export function grouped(resources: readonly Resource[]): { name: string; items: Resource[] }[] {
@@ -91,16 +93,26 @@ export class Services {
         error instanceof HttpErrorResponse && error.error?.code === 'manifest-changed';
       this.change(id, { manifest: null, issue: errorMessage(error), updating });
       this.waiting.update((all) => all.filter(({ service }) => service !== id));
-      if (updating && !this.lifecycle.destroyed)
-        this.timers.set(
-          id,
-          setTimeout(() => void this.connect(id), AGAIN)
-        );
+      if (updating && !this.lifecycle.destroyed) this.later(id, AGAIN, () => this.connect(id));
     }
   }
 
-  /** Looks again at what waits: in one resource, in one service or everywhere. */
-  async count(id?: string, only?: string): Promise<void> {
+  /**
+   * Looks again at everything that waits in a service after a change, now and once more a little later: a decision about one
+   * record can settle others, and what an outside provider has to confirm takes a moment.
+   */
+  changed(id: string): void {
+    void this.count(id);
+    this.later(`${id} changed`, SETTLED, () => this.count(id));
+  }
+
+  /** What waits in one tab, as its list has just been read. */
+  counted(service: string, resource: string, view: string, page: Page): void {
+    this.found({ service, resource, view }, waitingIn(page));
+  }
+
+  /** Looks again at what waits: in one service or everywhere. */
+  async count(id?: string): Promise<void> {
     const queues = this.list()
       .filter((service) => !id || service.id === id)
       .flatMap(({ id: service, manifest }) =>
@@ -116,28 +128,22 @@ export class Services {
               issue: '',
             }))
         )
-      )
-      .filter(({ resource }) => !only || resource === only);
-    const others = ({ service, resource }: Waiting) =>
-      (!!id && service !== id) || (!!only && resource !== only);
+      );
     this.waiting.update((known) => [
-      ...known.filter(others),
+      ...known.filter(({ service }) => id && service !== id),
       // What was counted before stays until the new answer is there.
       ...queues.map((queue) => known.find((other) => same(queue, other)) ?? queue),
     ]);
     await Promise.all(
       queues.map(async (queue) => {
-        let found: Pick<Waiting, 'rows' | 'more' | 'issue'>;
         try {
-          const page = await this.api.page(queue.service, queue.resource, { view: queue.view });
-          const rows = page.items.filter(({ actions }) => actions.length);
-          found = { rows, more: page.nextCursor !== null, issue: '' };
+          this.found(
+            queue,
+            waitingIn(await this.api.page(queue.service, queue.resource, { view: queue.view }))
+          );
         } catch (error) {
-          found = { rows: [], more: false, issue: errorMessage(error) };
+          this.found(queue, { rows: [], more: false, issue: errorMessage(error) });
         }
-        this.waiting.update((all) =>
-          all.map((other) => (same(queue, other) ? { ...other, ...found } : other))
-        );
       })
     );
   }
@@ -154,11 +160,37 @@ export class Services {
     return count ? count + (here.some(({ more }) => more) ? '+' : '') : '';
   }
 
+  private found(tab: Tab, state: Found): void {
+    this.waiting.update((all) =>
+      all.map((other) => (same(tab, other) ? { ...other, ...state } : other))
+    );
+  }
+
+  private later(name: string, after: number, run: () => Promise<void>): void {
+    clearTimeout(this.timers.get(name));
+    this.timers.set(
+      name,
+      setTimeout(() => void run(), after)
+    );
+  }
+
   private change(id: string, state: Partial<Service>): void {
     this.list.update((list) => list.map((item) => (item.id === id ? { ...item, ...state } : item)));
   }
 }
 
-function same(a: Waiting, b: Waiting): boolean {
+type Page = Awaited<ReturnType<OperatorApi['page']>>;
+type Tab = Pick<Waiting, 'service' | 'resource' | 'view'>;
+type Found = Pick<Waiting, 'rows' | 'more' | 'issue'>;
+
+function waitingIn({ items, nextCursor }: Page): Found {
+  return {
+    rows: items.filter(({ actions }) => actions.length),
+    more: nextCursor !== null,
+    issue: '',
+  };
+}
+
+function same(a: Tab, b: Tab): boolean {
   return a.service === b.service && a.resource === b.resource && a.view === b.view;
 }
