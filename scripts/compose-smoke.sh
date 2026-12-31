@@ -29,6 +29,9 @@ expect 200 "$internal/health/ready"
 for site in "$console" "$support"; do
   expect 200 "$site/health/live"
   expect 200 "$site/"
+  # The licenses of its npm dependencies and fonts (NOTICE).
+  expect 200 "$site/3rdpartylicenses.txt"
+  expect 200 "$site/fonts/licenses/inter/LICENSE"
   # Only the private port has these.
   expect 404 "$site/health/ready"
   expect 404 "$site/internal/support/v1/north/decisions?after=0"

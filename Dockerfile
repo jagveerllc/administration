@@ -15,9 +15,9 @@ RUN dotnet publish Administration.Api -c Release --no-restore -p:UseAppHost=fals
       -p:Version="$VERSION" -p:InformationalVersion="$VERSION" -p:IncludeSourceRevisionInInformationalVersion=false
 
 COPY --from=browser /src/dist/administrator/browser/ /app/wwwroot/
-COPY --from=browser /src/dist/administrator/3rdpartylicenses.txt /app/
+COPY --from=browser /src/dist/administrator/3rdpartylicenses.txt /app/wwwroot/
 COPY --from=browser /src/dist/support/browser/ /app/support/
-COPY --from=browser /src/dist/support/3rdpartylicenses.txt /app/support-licenses.txt
+COPY --from=browser /src/dist/support/3rdpartylicenses.txt /app/support/
 COPY LICENSE NOTICE TRADEMARKS.md /app/
 RUN chmod -R a+rX /app
 

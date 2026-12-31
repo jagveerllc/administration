@@ -203,6 +203,8 @@ app.Use(async (context, next) =>
 var publicRoot = Path.Combine(app.Environment.ContentRootPath, "support");
 if (Directory.Exists(support.Public ? publicRoot : app.Environment.WebRootPath))
 {
+    // A font's license is a file named LICENSE. Without an extension it would be not found.
+    var files = new StaticFileOptions { ServeUnknownFileTypes = true, DefaultContentType = "text/plain" };
     if (support.Public)
     {
         var index = await File.ReadAllTextAsync(Path.Combine(publicRoot, "index.html"));
@@ -217,12 +219,13 @@ if (Directory.Exists(support.Public ? publicRoot : app.Environment.WebRootPath))
             }
             else await next(context);
         });
-        app.UseStaticFiles(new StaticFileOptions { FileProvider = new Microsoft.Extensions.FileProviders.PhysicalFileProvider(publicRoot) });
+        files.FileProvider = new Microsoft.Extensions.FileProviders.PhysicalFileProvider(publicRoot);
+        app.UseStaticFiles(files);
     }
     else
     {
         app.UseDefaultFiles();
-        app.UseStaticFiles();
+        app.UseStaticFiles(files);
     }
 }
 if (staged)

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The console and Support serve the licenses of their npm dependencies at `/3rdpartylicenses.txt`, and of their fonts at `/fonts/licenses/<family>/LICENSE`, which answered 404 before.
+  Whoever passes on the image passes them on too.
+
 ## 0.5.1 (2026-12-30)
 
 - A later reporter's follow-up reaches the reviewers as a message of its own on the item's case, and each reporter still sees only their own words.

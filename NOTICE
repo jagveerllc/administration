@@ -23,3 +23,8 @@ the repository's history records who they are.
 If people use a version that you changed over a network, offer them its
 complete source, with the scripts that build and install it. Set
 Administration:SourceUrl to its address for the operator interface.
+
+The npm dependencies of the console and Support keep their own licenses. The
+production build lists them in 3rdpartylicenses.txt, which each site serves at
+that address. The fonts are under the SIL Open Font License 1.1, and each
+family's license text is at /fonts/licenses/<family>/LICENSE.
