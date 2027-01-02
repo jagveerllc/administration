@@ -1,9 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.5.2 (2027-01-02)
 
+- Text fields and lists have an edge that is easy to see on both themes, with at least 3:1 against what is around them (WCAG 1.4.11).
 - The console and Support serve the licenses of their npm dependencies at `/3rdpartylicenses.txt`, and of their fonts at `/fonts/licenses/<family>/LICENSE`, which answered 404 before.
   Whoever passes on the image passes them on too.
+- The shared packages are 0.1.11.
 
 ## 0.5.1 (2026-12-30)
 
